@@ -356,10 +356,31 @@ export async function documentsStage(ctx: StageCtx, opts: { ocr?: Ocr } = {}): P
 }
 
 // ───────────────────────── 4. assets ─────────────────────────
+/**
+ * The listing's branch page: when the website Roger reads is one page of a larger site (not its home page), e.g. a
+ * chain's page for this location. Its pictures are downloaded first, within the same budget.
+ */
+export function branchKeyOf(homeUrl?: string): string | undefined {
+  if (!homeUrl) return undefined;
+  try { if (new URL(homeUrl).pathname.replace(/\/+$/, '') === '') return undefined; } catch { return undefined; }
+  return urlKey(homeUrl);
+}
+/** the pictures downloaded, in order, within the budget: lowest rank first (the branch page's pictures lead), never more than max */
+export function pickDownloads<T extends { url: string; rank: number }>(wanted: T[], max: number): T[] {
+  return [...wanted].sort((a, b) => a.rank - b.rank || a.url.localeCompare(b.url)).slice(0, Math.max(0, max));
+}
+/** the download order of a picture (lower first): the branch page's pictures before all others, then service pictures,
+ *  hero pictures, content and team pictures, the rest */
+export function pictureRank(o: { service: boolean; role: string; onBranch: boolean }): number {
+  const base = o.service ? 0 : o.role === 'hero' ? 1 : o.role === 'content' || o.role === 'team' ? 2 : 3;
+  return o.onBranch ? base - 10 : base;
+}
 export async function assetsStage(ctx: StageCtx): Promise<void> {
   const w = ctx.work;
   const wanted = new Map<string, { url: string; rank: number }>();
+  const branch = branchKeyOf(w.identity?.homeUrl);
   for (const p of Object.values(w.pages).sort((a, b) => a.url.localeCompare(b.url))) {
+    const onBranch = !!branch && (urlKey(p.finalUrl || p.url) === branch || urlKey(p.url) === branch);
     if (p.status !== 'read' && p.status !== 'rendered') continue;
     const c = extractSiteContent((await getBody(p.bodyHash)) || '', p.finalUrl || p.url, { rendered: p.rendered });
     const serviceImgs = new Set(c.services.filter((s) => s.image).map((s) => imageKey(s.image!.url)));
@@ -367,12 +388,12 @@ export async function assetsStage(ctx: StageCtx): Promise<void> {
       if (im.role === 'icon' || im.role === 'social' || im.role === 'logo') continue;
       // icons and graphics recognisable by their file name are not worth a download
       if (graphicKind(im.url, { width: 999, height: 999 })) continue;
-      const rank = serviceImgs.has(im.key) ? 0 : im.role === 'hero' ? 1 : im.role === 'content' || im.role === 'team' ? 2 : 3;
+      const rank = pictureRank({ service: serviceImgs.has(im.key), role: im.role, onBranch });
       const cur = wanted.get(im.key);
       if (!cur || rank < cur.rank) wanted.set(im.key, { url: im.url, rank });
     }
   }
-  const list = [...wanted.values()].sort((a, b) => a.rank - b.rank || a.url.localeCompare(b.url)).slice(0, MAX_ASSETS());
+  const list = pickDownloads([...wanted.values()], MAX_ASSETS());
   let done = 0;
   for (const it of list) {
     ctx.progress(done, list.length, `measuring ${it.url.split('/').pop()?.slice(0, 40)}`);

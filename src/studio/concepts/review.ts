@@ -42,7 +42,7 @@ export function checkPinned(brief: BusinessBrief, review: OwnerReview) {
 // ───────────────────────── the catalog ─────────────────────────
 export interface Fact { id: string; kind: string; label: string; text: string; sources: SourceRef[] }
 export interface ActionDef { id: string; label: string; href: string; kind: 'call' | 'email' | 'book' | 'site' | 'menu' | 'directions' | 'reviews'; factId: string; /** time-limited: never the main action */ seasonal?: string }
-export interface Photo { id: string; url: string; width: number; height: number; orientation: 'landscape' | 'portrait' | 'square'; uses: string[]; alt: string; services: string[]; /** the website pages it appears on */ pages?: string[]; /** what an image check saw in it (when it has no description) */ seen?: string; seenKind?: string; /** a Google listing photo: the fingerprint of the picture that description is of (the live page shows it only if it matches) */ fp?: string }
+export interface Photo { id: string; url: string; width: number; height: number; orientation: 'landscape' | 'portrait' | 'square'; uses: string[]; alt: string; services: string[]; /** the website pages it appears on */ pages?: string[]; /** what an image check saw in it (when it has no description) */ seen?: string; seenKind?: string; /** a Google listing photo: the fingerprint of the picture that description is of (the live page shows it only if it matches) */ fp?: string; /** why this photo may not lead the hero (it speaks for another branch or place) */ notForHero?: string }
 export interface Catalog {
   brief: BriefRef;
   business: { name: string; category: string | null; website: string | null; summary: string | null };

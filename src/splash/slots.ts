@@ -81,7 +81,7 @@ export function reviewsBlock(live: LiveListing, opts: { names?: string[]; hide?:
 }
 
 /** at serve time: every Google slot filled from the live listing; a slot with nothing live to show is removed */
-export function fillGoogleSlots(html: string, live: LiveListing | null, opts: { names?: string[]; hideReviews?: boolean; now?: Date } = {}): string {
+export function fillGoogleSlots(html: string, live: LiveListing | null, opts: { names?: string[]; hideReviews?: boolean; now?: Date; /** remove a label an empty slot leaves alone ("Today" with no hours) */ hideEmpty?: boolean } = {}): string {
   if (!html.includes('data-google=')) return html;
   const $ = load(html);
   const text: Record<string, string | undefined> = {
@@ -102,8 +102,11 @@ export function fillGoogleSlots(html: string, live: LiveListing | null, opts: { 
       if (value) { $(el).text(value); return; }
       // nothing live: the slot goes, and its attribution with it when its block shows no other Google content
       const block = slotBlock($(el));
+      const holder = $(el).parent();
       $(el).remove();
       if (!block.find(TEXT_SLOTS.map((s) => `[data-google="${s}"]`).join(',')).length) block.find('.g-src').remove();
+      // what is left beside it is only its label ("Today", "Hours:"): that goes too, and its line when nothing else is on it
+      if (opts.hideEmpty && holder.length && !holder.find('[data-google],[data-fact],[data-action],a,img').length && /^(today|hours|open|opening hours|now)?\s*[:·|–-]?\s*$/i.test(holder.text().trim())) holder.remove();
     });
   }
   $('[data-google="reviews"]').each((_, el) => {

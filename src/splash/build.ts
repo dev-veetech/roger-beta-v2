@@ -13,8 +13,13 @@ import type { SplashCode } from './prompt.js';
 import { attributeGoogleSlots } from './slots.js';
 import { imageSet } from './images.js';
 import { fontFaceCss, type SplashFontFace } from './fonts.js';
-import { HERO_VARIANTS, HERO_SEQUENCES, KIT_CSS, KIT_HEAD_JS, kitScripts, kitTokens, TREATMENTS, type Treatment } from './kit.js';
+import { BALANCED_SPLIT_KIT, GENERATED_GROUND_KIT, HERO_COMP_KIT, HERO_VARIANTS, HERO_SEQUENCES, KIT6_JS, KIT_HEAD_JS, KIT_VERSION, kitCss, kitScripts, kitTokens, TREATMENTS, TYPE_HERO_KIT, type Treatment } from './kit.js';
 import { versionLabel } from '../version.js';
+import { unsupportedPlaces, type DesignDirection, type SitePage } from './direction.js';
+import { GROUNDS } from './art-director.js';
+import { COMPOSITIONS, heroCompositionCss, type HeroCompositionPlan } from './hero-composition.js';
+import { typeHeroCss } from './hero-css.js';
+import { heroPlanProblems, type HeroPlan } from './hero-plan.js';
 import { undatedSeasonal } from '../util/text.js';
 import { DOCK_JS, dockCss, dockHtml, sheetHtml, type DockAction, type DockKind } from './dock.js';
 
@@ -238,16 +243,41 @@ export interface SplashPageOpts {
   deadLinks?: string[];
   /** a page made with the Roger kit (its CSS, motion and big footer); pages made before it keep their own look */
   kit?: boolean;
+  /** the kit version the page was made with (job.kit): a page keeps the kit rules it was made with; default the latest */
+  kitVersion?: number;
+  /** kit 7: the hero composition plan (its measures are set on #hero) */
+  heroComposition?: HeroCompositionPlan;
+  /** which page of the site ('home' or a site page's slug), the site's pages, and where a page link goes */
+  page?: string; pages?: SitePage[]; pageHref?: (slug: string) => string;
 }
 /** the whole page (Google content as slots, filled when served) */
 export function compileSplash(code: SplashCode, plan: SplashPlan, input: FrontendInput, o: SplashPageOpts): string {
   const row = tradeRow(plan.trade.row);
-  const body = compilePage({ idea: code.idea, html: code.html, css: code.css, fonts: code.fonts }, input, { rev: PIPELINE_REV, version: o.id, required: requiredFacts(input), minPhotos: Math.min(1, input.photos.length), requireAction: true, page: 'home' });
+  const slug = o.page && o.page !== 'home' ? o.page : 'home';
+  const sub = slug === 'home' ? undefined : code.pages?.find((p) => p.slug === slug);
+  if (slug !== 'home' && !sub) throw new Error(`This site has no ${slug} page.`);
+  const links = o.pages?.length ? o.pages.map((p) => ({ slug: p.slug, title: p.label })) : undefined;
+  const required = sub ? (slug === 'visit' || slug === 'contact' ? ['address', 'hours', 'phone'].filter((k) => input.facts[k]) : []) : requiredFacts(input);
+  // the type hero's safety limit on the page's own headline sizes, and whether the page lays its hero out itself
+  // (kit 4 on: pages made before keep the type hero exactly as it rendered)
+  const version = o.kitVersion ?? KIT_VERSION;
+  const typeHero = o.kit && !sub && version >= TYPE_HERO_KIT ? typeHeroCss(code.css, code.html) : { css: code.css, composed: false };
+  const body = compilePage({ idea: code.idea, html: sub ? sub.html : code.html, css: typeHero.css, fonts: code.fonts }, input, { rev: PIPELINE_REV, version: o.id, required, minPhotos: sub ? 0 : Math.min(1, input.photos.length), requireAction: true, page: slug, pages: links, pageHref: o.pageHref });
   const $ = load(body);
+  if (typeHero.composed) $('#hero').attr('data-rk-composed', '');
+  // kit 5: a split hero led by a landscape photo is marked, with the photo's own proportions, for the balanced split
+  if (o.kit && !sub && version >= BALANCED_SPLIT_KIT) {
+    const lead = $('#hero[data-rk-hero="split"] .rk-hero__media img[data-photo]').first();
+    const p = lead.length ? input.photos.find((x) => x.id === lead.attr('data-photo')) : undefined;
+    if (p && p.width >= p.height * 1.2) { $('#hero').attr('data-rk-shape', 'landscape'); $('head').append(`<style>#hero{--rk-hero-ratio:${p.width} / ${p.height}}</style>`); }
+  }
   const name = textOf(factOf(plan, 'name'));
   const what = textOf(factOf(plan, 'category')) || row.label;
   const city = cityOf(textOf(factOf(plan, 'address')));
-  $('title').text(`${name} | ${what}${city ? ` in ${city}` : ''}`);
+  $('title').text(sub ? `${sub.title} | ${name}` : `${name} | ${what}${city ? ` in ${city}` : ''}`);
+  // a page beside Home has no #hero: "Back to top" (Roger's footer) goes to its main instead
+  const top = sub ? ($('main').first().attr('id') || 'main') : '';
+  if (sub) $('main').first().attr('id', top);
   $('head meta[name="robots"]').remove();
   const head = [
     o.mode === 'preview' ? '<meta name="robots" content="noindex, nofollow">' : '',
@@ -294,6 +324,7 @@ export function compileSplash(code: SplashCode, plan: SplashPlan, input: Fronten
     // the kit's big footer, built from the facts (Claude's footer is replaced)
     const big = kitFooter(plan, input, { name, pages, privacy, main: dock?.main, call: actions.find((a) => a.kind === 'call'), directions: actions.find((a) => a.kind === 'directions') });
     if ($('footer').first().length) $('footer').first().replaceWith(big); else $('body').append(big);
+    if (top) $('.rk-footer a[href="#hero"]').attr('href', `#${top}`);
   } else {
     const footer = $('footer').first().length ? $('footer').first() : $('body').append('<footer></footer>').find('footer');
     // inside the footer's own content column when it has one (a wrap or container), so the links line up with the rest
@@ -322,8 +353,33 @@ export function compileSplash(code: SplashCode, plan: SplashPlan, input: Fronten
   if (address) $('a[data-action="directions"], a[data-event="dock_directions"]').attr('data-apple', `https://maps.apple.com/?daddr=${encodeURIComponent(address)}`);
   if (o.kit) {
     // the kit's CSS first (Claude's own rules, later in the head, refine it), and the head's motion flag
-    $('head').prepend(`<script>${KIT_HEAD_JS}</script><style id="rk-kit">${kitTokens(code.design_tokens, code.fonts)}${KIT_CSS}</style>`);
+    $('head').prepend(`<script>${KIT_HEAD_JS}</script><style id="rk-kit">${kitTokens(code.design_tokens, code.fonts)}${kitCss(version)}</style>`);
     if (isCalm(row)) $('body').attr('data-rk-calm', '1');
+    if (version >= GENERATED_GROUND_KIT) {
+      // kit 6: the hero's main action (the dock's main action) is marked for the kit's strong button
+      const mainKind = dock?.main.kind;
+      const heroMain = mainKind ? $(`#hero a[data-action="${mainKind}"]`).first() : $('#hero a[data-action]').first();
+      (heroMain.length ? heroMain : $('#hero a[data-action]').first()).attr('data-rk-main', '');
+      // a page with no full-photo hero (a page beside Home) has no photo for an over-header to sit on: a frosted header
+      if (!$('#hero[data-rk-hero="full"]').length) $('header[data-rk-nav="over"]').attr('data-rk-nav', 'glass');
+      // the footer's big name is sized by its length (the kit's script then fits it exactly)
+      $('.rk-footer__wordmark').attr('style', `--rk-wm-n:${Math.max(4, name.length)}`);
+      // phones: the header's page links (not its actions, not the business's name) in a menu; the originals are marked so
+      // the kit hides them there and shows them in the menu instead
+      const header = $('header').first();
+      const links = header.find('a[href]').not('[data-action]').filter((_, a) => !$(a).find('[data-fact="name"], [data-logo]').length && !!$(a).text().trim());
+      if (links.length) {
+        const items = links.toArray().map((a) => `<li><a href="${esc($(a).attr('href') ?? '#')}">${esc($(a).text().replace(/\s+/g, ' ').trim())}</a></li>`).join('');
+        links.attr('data-rk-in-menu', '');
+        const icon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
+        const menu = `<details class="rk-menu"><summary aria-label="Menu: links to this site's pages">${icon}<span>Menu</span></summary><ul class="rk-menu__panel">${items}</ul></details>`;
+        const nav = header.find('nav').first();
+        if (nav.length) nav.prepend(menu); else (header.children().first().length ? header.children().first() : header).append(menu);
+      }
+      $('body').append(`<script>${KIT6_JS}</script>`);
+    }
+    // kit 7: the hero composition plan's measures (headline size and measure, the split's columns, the art colours)
+    if (version >= HERO_COMP_KIT && o.heroComposition) $('head').append(`<style data-rk-hero-plan>${heroCompositionCss(o.heroComposition)}</style>`);
     // spread: a collage frame that carries a photo credit moves inside a still slot that keeps its place (with the
     // frame's own classes, so the page's placement still applies) and holds the credit below it; a frame without a
     // credit moves itself
@@ -376,10 +432,65 @@ export function kitFooter(plan: SplashPlan, input: FrontendInput, o: { name: str
 }
 
 /** every check Claude's answer must pass: the compiler's (facts, photos, copy, safety) and the splash page's */
-export function splashCodeProblems(code: SplashCode, plan: SplashPlan, input: FrontendInput, o: { kit?: boolean; motionDirection?: boolean; treatments?: boolean } = {}): string[] {
+export function splashCodeProblems(code: SplashCode, plan: SplashPlan, input: FrontendInput, o: { kit?: boolean; motionDirection?: boolean; treatments?: boolean; pages?: SitePage[]; direction?: DesignDirection; heroPlan?: HeroPlan | null } = {}): string[] {
   const row = tradeRow(plan.trade.row);
-  return [...checkCode({ idea: code.idea, html: code.html, css: code.css, fonts: code.fonts }, input, { required: requiredFacts(input), minPhotos: Math.min(1, input.photos.length), requireAction: true, page: 'home' }), ...splashProblems(code, plan, row),
-    ...(o.kit ? kitProblems(code, input, isCalm(row), o.motionDirection, o.treatments ? plan.screen_plan.screens.map((x) => x.screen) : undefined) : [])];
+  const links = o.pages?.length ? o.pages.map((p) => ({ slug: p.slug, title: p.label })) : undefined;
+  return [...checkCode({ idea: code.idea, html: code.html, css: code.css, fonts: code.fonts }, input, { required: requiredFacts(input), minPhotos: Math.min(1, input.photos.length), requireAction: true, page: 'home', pages: links }), ...splashProblems(code, plan, row),
+    ...(o.kit ? kitProblems(code, input, isCalm(row), o.motionDirection, o.treatments ? plan.screen_plan.screens.map((x) => x.screen) : undefined) : []),
+    ...(o.pages?.length ? subpageProblems(code, input, o.pages) : []),
+    ...(o.direction ? directionMismatch(code, o.direction) : []),
+    ...placesProblems(code, input), ...heroPhotoProblems(code, input),
+    ...(o.heroPlan ? (() => { const $ = load(code.html, {}, false); return heroPlanProblems($('#hero').attr('data-rk-hero'), $('#hero img[data-photo]').toArray().map((el) => $(el).attr('data-photo') ?? ''), o.heroPlan); })() : [])];
+}
+
+/** a photo that speaks for another branch or place may be on the page, but never in the hero */
+export function heroPhotoProblems(code: SplashCode, input: FrontendInput): string[] {
+  const $ = load(code.html, {}, false);
+  const why = new Map(input.photos.filter((p) => p.notForHero).map((p) => [p.id, p.notForHero!]));
+  return [...new Set($('#hero img[data-photo]').toArray().map((el) => $(el).attr('data-photo') ?? ''))].filter((id) => why.has(id))
+    .map((id) => `Photo ${id} is not this listing's (${why.get(id)}): do not use it in the hero; lead with one of this branch's photos, or make the hero type-led.`);
+}
+
+/** the pages beside Home: each one listed is there, links every page, holds what its purpose says, and nothing else */
+export function subpageProblems(code: SplashCode, input: FrontendInput, pages: SitePage[]): string[] {
+  const e: string[] = [];
+  const links = pages.map((p) => ({ slug: p.slug, title: p.label }));
+  const got = code.pages ?? [];
+  for (const g of got) if (!pages.some((p) => p.slug === g.slug)) e.push(`pages has "${g.slug}", which is not one of the site_pages (${pages.map((p) => p.slug).join(', ')}).`);
+  const offers = Object.keys(input.facts).filter((k) => /^(service|item)-/.test(k));
+  for (const p of pages) {
+    const page = got.find((g) => g.slug === p.slug);
+    if (!page) { e.push(`Write the ${p.slug} page (pages[] entry with slug "${p.slug}").`); continue; }
+    const required = p.slug === 'visit' || p.slug === 'contact' ? ['address', 'hours', 'phone'].filter((k) => input.facts[k]) : [];
+    e.push(...checkCode({ idea: code.idea, html: page.html, css: code.css, fonts: code.fonts }, input, { required, minPhotos: 0, requireAction: true, page: p.slug, pages: links }));
+    const $ = load(page.html, {}, false);
+    if ($('#hero, [data-rk-treatment], [data-rk-sequence]').length) e.push(`The ${p.slug} page has a #hero, data-rk-treatment or data-rk-sequence: those belong to Home only.`);
+    if (!$('main h1').length) e.push(`The ${p.slug} page needs an h1 inside <main>.`);
+    if (p.slug === 'menu' || p.slug === 'services') {
+      const bound = new Set($('[data-fact]').toArray().map((el) => $(el).attr('data-fact')));
+      const missing = offers.filter((k) => !bound.has(k));
+      if (missing.length) e.push(`The ${p.slug} page must list every verified offering by its data-fact; missing: ${missing.slice(0, 8).join(', ')}${missing.length > 8 ? ` and ${missing.length - 8} more` : ''}.`);
+    }
+  }
+  return e;
+}
+
+/** the page follows its design direction: the hero layout and the hero photo it chose */
+function directionMismatch(code: SplashCode, d: DesignDirection): string[] {
+  const $ = load(code.html, {}, false);
+  const e: string[] = [];
+  const layout = $('#hero').attr('data-rk-hero');
+  if (layout !== d.hero.layout) e.push(`The design direction chose data-rk-hero="${d.hero.layout}" (found "${layout ?? 'none'}"): use it.`);
+  if (d.hero.photo && !$(`#hero img[data-photo="${d.hero.photo}"]`).length) e.push(`The design direction chose photo ${d.hero.photo} to lead the hero: put it in #hero.`);
+  return e;
+}
+
+/** places named as a list in the page's own words must be in the listing's address or service area (every page) */
+function placesProblems(code: SplashCode, input: FrontendInput): string[] {
+  // each element's own text kept apart, so a list of places never runs across elements
+  const own = (html: string) => { const $ = load(html, {}, false); $('[data-fact],[data-google]').remove(); return $('*').contents().toArray().filter((n) => n.type === 'text').map((n) => (n as unknown as { data: string }).data.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' | '); };
+  const places = unsupportedPlaces([code.html, ...(code.pages ?? []).map((p) => p.html)].map(own).join(' . '), input);
+  return places.length ? [`Your own words name ${places.join(', ')}, which is not in this listing's address or service area. This page is for this location only: name only places in its address or service area.`] : [];
 }
 
 /** the motion choices recorded with a page: the hero's treatment and one important section's, each with its reason */
@@ -418,6 +529,11 @@ function withoutSeasonal(text: string, opts: { hoursCaveat?: boolean }): string 
 }
 
 export function stripSeasonal(code: SplashCode, opts: { hoursCaveat?: boolean } = {}): string[] {
+  const removed: string[] = [];
+  for (const p of code.pages ?? []) { const sub = { ...code, html: p.html, pages: undefined }; removed.push(...stripSeasonalIn(sub, opts)); p.html = sub.html; }
+  return [...stripSeasonalIn(code, opts), ...removed];
+}
+function stripSeasonalIn(code: SplashCode, opts: { hoursCaveat?: boolean }): string[] {
   const $ = load(code.html, {}, false);
   const removed: string[] = [];
   const SMALL = /^(p|li|span|small|em|strong|b|i|figcaption|h[2-6]|dt|dd|blockquote|label|div)$/;
@@ -483,8 +599,12 @@ export function settleMotion(code: SplashCode, opts: { calm?: boolean } = {}): {
 
 const KIT_VALUES: Record<string, readonly string[]> = {
   'data-rk-hero': HERO_VARIANTS, 'data-rk-style': ['solid', 'outline', 'glass', 'light'], 'data-rk-hover': ['sweep', 'lift', 'fill', 'glow', 'shine', 'arrow', 'magnetic'],
-  'data-rk-underline': ['draw', 'slide', 'highlight'], 'data-rk-depth': ['1', '2', '3'], 'data-rk-tilt': ['', 'true'], 'data-rk-nav': ['glass', 'over'], 'data-rk-cols': ['2', '3', '4'],
+  'data-rk-underline': ['draw', 'slide', 'highlight'], 'data-rk-depth': ['1', '2', '3'], 'data-rk-tilt': ['', 'true'], 'data-rk-nav': ['glass', 'over', 'solid', 'float', 'minimal'], 'data-rk-cols': ['2', '3', '4'],
   'data-rk-anim': ['fade-up', 'fade', 'scale', 'slide-left', 'slide-right', 'stagger', 'words', 'parallax', 'count'], 'data-rk-sequence': HERO_SEQUENCES, 'data-rk-treatment': TREATMENTS, 'data-rk-speed': [],
+  // an Art Director page: each section's planned ground, and the one section with a decorative generated image (kit 6)
+  'data-rk-ground': GROUNDS, 'data-rk-generated': [],
+  // kit 7: the hero composition the plan chose (see hero-composition.ts)
+  'data-rk-comp': COMPOSITIONS, 'data-rk-side': ['a', 'b'],
 };
 /** the kit used as the kit expects: known values, a hero layout that suits the photos it has, no scripts of Claude's own */
 export function kitProblems(code: SplashCode, input: FrontendInput, calm = false, requireSequence = false, screens?: string[]): string[] {

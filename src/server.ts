@@ -37,6 +37,8 @@ import { shareRoutes } from './studio/concepts/share.js';
 import { fillListingPhotos } from './studio/concepts/listing-photos.js';
 import { fillGoogleContent, googleCoverRoute, googlePhotoRoute } from './sources/google-live.js';
 import { claudeEnabled, claudeKeyStatus, claudeToolMode, claudeVia } from './content/claude.js';
+import { v2Enabled, v2OpenPath } from './v2/config.js';
+import { v2PublicRoutes, v2Routes } from './v2/routes.js';
 
 const app = express();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024 } });
@@ -87,7 +89,7 @@ app.use((req, res, next) => {
   })().then(() => next(), next);
 });
 app.use((req, res, next) => {
-  if (OPEN.test(req.path) || isLeadPost(req) || res.locals.invite) return next();
+  if (OPEN.test(req.path) || isLeadPost(req) || res.locals.invite || v2OpenPath(req.path)) return next();
   // the beta never runs without staff authentication: everything but customers' links and testers' simulator is closed
   if (!config.studioPassword && config.beta.enabled) return res.status(503).type('text/plain').send('The beta needs STUDIO_PASSWORD: staff pages and APIs are closed until it is set.');
   if (!config.studioPassword) return next();
@@ -448,6 +450,21 @@ app.get('/api/splash/:id/img/:photo/:w', wrap(async (req, res) => {
     throw e;
   }
 }));
+// a splash page's decorative generated image (kit 6): only one the job records; public like the page's other images
+app.get('/api/splash/:id/generated/:file', wrap(async (req, res) => {
+  const { getSplashJob } = await import('./splash/jobs.js');
+  const id = String(req.params.id), m = String(req.params.file).match(/^([a-z0-9_-]{1,24})\.webp$/i);
+  const job = /^sp_[a-f0-9]{16}$/.test(id) && m ? await getSplashJob(id) : undefined;
+  const doc = job?.generated?.some((g) => g.asset === m![1]) ? await studioDocs.get<{ data: string; type: string }>('splash-generated', `${id}_${m![1]}`) : undefined;
+  if (!doc) return res.status(404).type('text/plain').send('No such image.');
+  res.set({ 'content-type': doc.type, 'cache-control': 'public, max-age=31536000, immutable' }).send(Buffer.from(doc.data, 'base64'));
+}));
+// V2 (ROGER_V2=1 only): the simulator-driven Phase 1 path (src/v2); staff API and the customer's private preview link
+if (v2Enabled()) {
+  app.use('/api/v2', v2Routes); app.use('/v2', v2PublicRoutes);
+  // staff changes are told to the customer in one text once a quick series settles (src/v2/builds.ts)
+  if (!process.env.VERCEL && !process.env.ROGER_NO_LISTEN) setInterval(() => { void import('./v2/builds.js').then((m) => m.flushStaffNotices()).catch((e) => console.warn('[v2] staff notices failed', e)); }, 15_000).unref();
+}
 app.use('/api/studio', studioRoutes); // design studio: business briefs (phase 1) and concept sets (phase 2), src/studio
 // concept previews: each set's HTML, photos and screenshots (noindex; previews are never published from here)
 app.use('/studio-previews', (_req, res, next) => { res.set({ 'x-robots-tag': 'noindex' }); next(); },

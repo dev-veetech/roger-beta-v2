@@ -50,7 +50,15 @@ studioRoutes.get('/splash/:id', wrap(async (req, res) => {
   const job = await getSplashJob(String(req.params.id));
   if (!job) return res.status(404).json({ error: 'No such splash job.' });
   const { input, code, ...summary } = job;
-  res.json({ ...summary, idea: code?.idea, design_tokens: code?.design_tokens, previewUrl: code ? `/api/studio/splash/${job.id}/preview` : undefined, blocking: job.status === 'ready' ? splashBlocking(job) : [] });
+  res.json({ ...summary, idea: code?.idea, design_tokens: code?.design_tokens, previewUrl: code ? `/api/studio/splash/${job.id}/preview` : undefined,
+    pageUrls: code ? [{ slug: 'home', label: 'Home', url: `/api/studio/splash/${job.id}/preview` }, ...(job.sitePages ?? []).filter((p) => code.pages?.some((g) => g.slug === p.slug)).map((p) => ({ slug: p.slug, label: p.label, url: `/api/studio/splash/${job.id}/preview/${p.slug}` }))] : [],
+    blocking: job.status === 'ready' ? splashBlocking(job) : [] });
+}));
+studioRoutes.get('/splash/:id/preview/:page', wrap(async (req, res) => {
+  const job = await getSplashJob(String(req.params.id));
+  const page = String(req.params.page);
+  if (!job?.code?.pages?.some((p) => p.slug === page)) return res.status(404).type('text/plain').send('No such page on this site.');
+  res.set({ 'cache-control': 'no-store', 'x-robots-tag': 'noindex' }).type('html').send(await splashPage(job, { page }));
 }));
 studioRoutes.get('/splash/:id/preview', wrap(async (req, res) => {
   const job = await getSplashJob(String(req.params.id));

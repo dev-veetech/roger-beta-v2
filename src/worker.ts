@@ -19,6 +19,7 @@ const { recoverInterruptedFrontendJobs, runQueuedFrontendJobs, runningFrontendJo
 const { advanceAllCustom } = await import('./imessage/flow.js');
 const { recoverInterruptedSplashJobs, runQueuedSplashJobs, runningSplashJobs } = await import('./splash/jobs.js');
 const { config } = await import('./config.js');
+const v2 = process.env.ROGER_V2 === '1' ? await import('./v2/builds.js') : null;
 const { remote } = await import('./remote.js');
 
 const owner = `worker-${os.hostname()}-${process.pid}-${Date.now().toString(36)}`;
@@ -33,7 +34,7 @@ http.createServer((req, res) => {
   res.end(ok ? 'ok' : 'stale');
 }).listen(Number(process.env.WORKER_HEALTH_PORT || 1234));
 
-const busy = () => runningFrontendJobs() + runningSplashJobs();
+const busy = () => runningFrontendJobs() + runningSplashJobs() + (v2?.runningV2Builds() ?? 0);
 process.on('SIGTERM', () => { stopping = true; log(`SIGTERM: no new work; ${busy()} generation(s) to finish`); });
 
 log(`start ${owner}; storage ${remote?.name ?? 'local disk'}${process.env.ROGER_STORE_NAMESPACE ? ` (namespace ${process.env.ROGER_STORE_NAMESPACE})` : ''}; public origin ${config.publicOrigin || 'none'}; chromium ${config.chromiumPath || 'serverless'}`);
@@ -46,7 +47,8 @@ let n = 0;
 while (!stopping) {
   lastTick = Date.now();
   try {
-    const started = [...await runQueuedFrontendJobs(owner), ...await runQueuedSplashJobs(owner)];
+    const started = [...await runQueuedFrontendJobs(owner), ...await runQueuedSplashJobs(owner), ...(v2 ? await v2.runQueuedV2Builds(owner) : [])];
+    if (v2) await v2.flushStaffNotices().catch((e) => log('V2 staff notices failed', (e as Error).message));
     if (started.length) log(`started ${started.join(', ')}`);
     if (n % 3 === 0) {
       const moved = await advanceAllCustom();

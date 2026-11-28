@@ -34,9 +34,12 @@ export const MEASURE = async () => {
     // bring the credit to the middle of the window by scrolling the window only: scrollIntoView would also scroll a
     // clipping frame (overflow:hidden boxes scroll programmatically) and reveal the very credit the frame hides
     scrollTo(0, Math.max(0, scrollY + credit.getBoundingClientRect().top - innerHeight / 2)); await sleep(30);
-    // hidden by style anywhere up the tree
-    let hiddenBy = '';
-    for (let a: Element | null = credit; a; a = a.parentElement) { const cs = getComputedStyle(a); if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) < 0.6) { hiddenBy = label(a); break; } }
+    // hidden by style anywhere up the tree, judged once the credit has settled: a section that fades in as it scrolls into
+    // view is still mid-reveal right after the scroll (its opacity rising), which is not what a visitor sees; a credit that
+    // stays hidden (display, visibility, or opacity under 0.6 at rest) is still reported
+    const hiddenNow = () => { for (let a: Element | null = credit; a; a = a.parentElement) { const cs = getComputedStyle(a); if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) < 0.6) return label(a); } return ''; };
+    let hiddenBy = hiddenNow();
+    for (let waited = 0; hiddenBy && waited < 2500; waited += 100) { await sleep(100); hiddenBy = hiddenNow(); }
     if (hiddenBy) { out.push({ photo, problem: `credit is hidden (by ${hiddenBy})` }); continue; }
     const c = credit.getBoundingClientRect(), i = img.getBoundingClientRect();
     if (c.width < 2 || c.height < 2) { out.push({ photo, problem: 'credit has no size' }); continue; }
@@ -168,6 +171,9 @@ export const AUDIT = (allowed: string[]) => {
   for (const el of texts) {
     const r0 = el.getBoundingClientRect();
     if (r0.width < 2 || r0.height < 2 || getComputedStyle(el).visibility === 'hidden') continue;
+    // text the browser does not render (inside a closed <details>, or content-visibility: hidden) is not on the page as
+    // seen: it can be laid out under a photo without being covered by it
+    if (typeof (el as HTMLElement & { checkVisibility?: (o?: object) => boolean }).checkVisibility === 'function' && !(el as HTMLElement & { checkVisibility: (o?: object) => boolean }).checkVisibility({ contentVisibilityAuto: true, opacityProperty: true, visibilityProperty: true })) continue;
     scrollTo(0, Math.max(0, scrollY + r0.top - innerHeight / 2));
     const r = el.getBoundingClientRect();
     for (const x of [0.25, 0.5, 0.75]) {

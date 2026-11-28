@@ -190,8 +190,15 @@ export async function frontendInput(source: ConceptJob): Promise<FrontendInput> 
 }
 
 /** The normal demo path consumes the completed brief directly. It never starts the old concept planner. */
+/** the photos with one page's photos first (otherwise in their order): a listing's branch page keeps its own pictures under the cap */
+export function preferFirst<P extends { pages?: string[] }>(photos: P[], page?: string): P[] {
+  if (!page) return photos;
+  const key = (u: string) => u.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/+$/, '').toLowerCase();
+  const on = (p: P) => (p.pages ?? []).some((u) => key(u) === key(page));
+  return [...photos.filter(on), ...photos.filter((p) => !on(p))];
+}
 export async function frontendInputFromBrief(businessKey: string, revision?: number,
-  deps: { judge?: typeof judgeListingPhotos; observe?: typeof observeCatalogPhotos; load?: typeof getBrief; catalog?: typeof resolveCatalog } = {}): Promise<FrontendInput> {
+  deps: { judge?: typeof judgeListingPhotos; observe?: typeof observeCatalogPhotos; load?: typeof getBrief; catalog?: typeof resolveCatalog; /** keep this page's photos first under the 16-photo cap (a listing's branch page) */ preferPage?: string } = {}): Promise<FrontendInput> {
   const { brief, inventory } = await (deps.load ?? getBrief)(businessKey, revision);
   if (!brief || !inventory || !identityKnown(brief)) throw new Error('Research must finish and the business identity must be confirmed first.');
   const ref = { businessKey: brief.businessKey, revision: brief.revision, briefHash: brief.briefHash };
@@ -218,11 +225,11 @@ export async function frontendInputFromBrief(businessKey: string, revision?: num
   for (const p of cat.photos.filter((p) => !isListing(p) && !p.alt?.trim())) {
     omitted.push({ id: p.id, reason: 'the website photo has no description' });
   }
-  return preparedInput(cat, brief, omitted);
+  return preparedInput(cat, brief, omitted, deps.preferPage);
 }
 
 const safeStory = (t: string) => !undatedSeasonal(t) && t.length <= 4000;
-async function preparedInput(cat: Catalog, brief: BusinessBrief, omitted: { id: string; reason: string }[]): Promise<FrontendInput> {
+async function preparedInput(cat: Catalog, brief: BusinessBrief, omitted: { id: string; reason: string }[], preferPage?: string): Promise<FrontendInput> {
   const photos = cat.photos.filter((p) => isListing(p) ? !!p.fp && !!p.seen : !!p.seen || !!p.alt);
   const facts: Record<string, string> = { name: cat.business.name };
   if (cat.address) facts.address = cat.address.formatted;
@@ -253,7 +260,7 @@ async function preparedInput(cat: Catalog, brief: BusinessBrief, omitted: { id: 
   for (const i of items) facts[`item-${i.id}`] = [i.name, i.description].filter(Boolean).join(' — ');
   const references = (await studioDocs.list<ReferenceJob>('studio-reference-jobs')).filter((j) => j.status === 'done' && j.input.businessKey === brief.businessKey && j.input.revision === brief.revision && j.work.strategy).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return {
-    business: cat.business, logo: brief.brand.logo.status === 'verified' ? brief.brand.logo.value ?? undefined : undefined, colours: brief.brand.colors.map((c) => c.hex), facts, actions, photos: photos.slice(0, 16),
+    business: cat.business, logo: brief.brand.logo.status === 'verified' ? brief.brand.logo.value ?? undefined : undefined, colours: brief.brand.colors.map((c) => c.hex), facts, actions, photos: preferFirst(photos, preferPage).slice(0, 16),
     ownLines: cat.ownLines.filter(safeLine).slice(0, 20), services, items, story: cat.story,
     reference: references[0]?.work.strategy ?? null,
     notes: omitted.map((p) => `${p.id}: ${p.reason}`),

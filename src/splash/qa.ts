@@ -54,6 +54,19 @@ export async function splashQa(job: SplashJob, html: string, opts: QaOpts = {}):
   for (const r of job.repairs ?? []) qa.fixed.push(`The first draft was repaired: ${r.slice(0, 220)}`);
   for (const r of job.motionRepairs ?? []) qa.fixed.push(`Motion: ${r}`);
   for (const r of job.copyRepairs ?? []) qa.fixed.push(r);
+  // what the business's material lacks (the page is built without it; the owner can supply it)
+  const f = job.input?.facts ?? {};
+  const lacks = [!f.hours && 'opening hours', !f.phone && 'a phone number', !f.address && 'an address', !Object.keys(f).some((k) => /^(service|item)-/.test(k)) && 'a verified list of services or menu items', !f.story && 'the business\'s own story', !(job.input?.photos.length) && 'photos', !job.plan?.fact_sheet.some((x) => x.field === 'website') && 'a website'].filter(Boolean);
+  if (lacks.length) qa.fixed.push(`Built without what the business's verified material lacks: ${lacks.join(', ')}.`);
+  // the design direction, the site's pages and the hero as rendered
+  const d = job.design;
+  if (d) qa.passed.push(`Design direction (${d.family}): ${d.hero.layout} hero, ${d.typography.display} with ${d.typography.text}, ${d.colours.mood}; headline idea "${d.headline.text}" from ${d.headline.sources.join(', ')}.`);
+  if (job.designNote) qa.fixed.push(job.designNote);
+  if (job.sitePages?.length) qa.passed.push(`The site has ${job.sitePages.length + 1} pages: home, ${job.sitePages.map((p) => p.slug).join(', ')}, linked from every page's navigation.`);
+  if (job.hero?.ran) {
+    if (job.hero.problems.length) for (const p of job.hero.problems) qa.needs_human.push(`Hero: ${p}`);
+    else qa.passed.push(`The hero works at 1440 and 390: ${job.hero.widths.map((w) => `at ${w.width}px the headline is ${w.lines} line(s), the main action is on the first screen${w.photo ? `, the photo fills ${w.photo.pct}% of it` : ''}`).join('; ')}.`);
+  }
   const mo = job.code?.motion;
   if (mo?.hero) qa.passed.push(`Motion chosen: hero ${mo.hero.treatment}${mo.section ? `, #${mo.section.screen} ${mo.section.treatment}` : ''}${mo.hero.reason ? ` (${mo.hero.reason.slice(0, 160)})` : ''}.`);
   for (const m of job.plan?.screen_plan.merged ?? []) qa.fixed.push(`The ${m.screen} screen was folded into ${m.into} (${m.reason}).`);
@@ -149,6 +162,12 @@ const KEY_PARTS: [RegExp, string, string][] = [
   [/directions/i, 'a[data-action="directions"],a[data-event="dock_directions"]', 'directions'],
 ];
 
+/** the parts of a trade's first-screen answer to look for: an action part only when the business offers that action (a barber with no booking is not asked to show a booking button; its own main action is still required) */
+export function firstScreenKeys(firstScreen: string, offered: string[]): [RegExp, string, string][] {
+  const needs: Record<string, string> = { 'a booking button': 'book', 'an order button': 'order', directions: 'directions' };
+  return KEY_PARTS.filter(([re, , what]) => re.test(firstScreen) && (!needs[what] || offered.includes(needs[what])));
+}
+
 async function browserChecks(browser: Browser, job: SplashJob, html: string, row: ReturnType<typeof tradeRow>, qa: SplashQa) {
   const ok = check(qa);
   const open = async (o: { width: number; height?: number; js?: boolean; reducedMotion?: 'reduce' }) => {
@@ -165,7 +184,7 @@ async function browserChecks(browser: Browser, job: SplashJob, html: string, row
     const { page, close } = await open({ width: 390, height: 844 });
     const city = cityOf(factText(job, 'address')[0] ?? '');
     const towns = [city, ...(factText(job, 'service_area')[0] ?? '').split(/,|\n/).map((t) => t.trim())].filter(Boolean);
-    const keys = KEY_PARTS.filter(([re]) => re.test(row.firstScreen));
+    const keys = firstScreenKeys(row.firstScreen, (job.input?.actions ?? []).flatMap((a) => [a.id, a.kind]));
     const r = await page.evaluate(`(() => {
       const dock = document.querySelector('.rg-dock'); const dockTop = dock ? dock.getBoundingClientRect().top : innerHeight;
       const seen = (el) => { if (!el) return false; const b = el.getBoundingClientRect(), cs = getComputedStyle(el); return b.width > 0 && b.height > 0 && b.top >= 0 && b.bottom <= innerHeight && cs.visibility !== 'hidden' && +cs.opacity > 0.5; };

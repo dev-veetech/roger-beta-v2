@@ -150,11 +150,12 @@ test('the job: plan, input, one repair when the answer fails its checks, then re
   const answers = [answer({}, '<h1 data-copy="headline">The friendly plumbing repairs team serving all of Austin</h1><p data-copy="subline">x</p><a data-action="call">Call</a>'), answer()];
   const transport = { via: 'fake' as const, model: 'claude-opus-5-5', async call(req: { prompt: string }) {
     requests.push(req.prompt);
-    return { data: answers[Math.min(requests.length - 1, 1)], usage: { via: 'fake' as const, model: 'claude-opus-5-5', inputTokens: 100, outputTokens: 100, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.05, costBasis: 'reported' as const } };
+    const { followHeroPlan } = await import('./splash-fixtures.js');
+    return { data: followHeroPlan(answers[Math.min(requests.length - 1, 1)], req.prompt), usage: { via: 'fake' as const, model: 'claude-opus-5-5', inputTokens: 100, outputTokens: 100, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.05, costBasis: 'reported' as const } };
   } };
   const at = new Date().toISOString();
   const job = await runSplashJob({ id: 'sp_00000000000000aa', createdAt: at, updatedAt: at, placeId: 'PLACEtest', status: 'collecting', costUsd: 0, attempts: 0 },
-    { transport, review: false, collect: async () => plan, prepare: async () => base });
+    { transport, review: false, direction: false, collect: async () => plan, prepare: async () => base });
   assert.equal(job.status, 'ready', job.error ?? ''); assert.equal(job.attempts, 2); assert.equal(requests.length, 2);
   assert.match(requests[1] ?? '', /more than 8 words/, 'the repair names the problem');
   assert.equal(job.model, 'claude-opus-5-5'); assert.ok(job.costUsd >= 0.1);
@@ -165,7 +166,7 @@ test('the job: plan, input, one repair when the answer fails its checks, then re
   assert.match(brief, /"main_action":"call"/);
   assert.match(brief, /"motion_cues":\{"visitor_task"/);
   const stopped = await runSplashJob({ id: 'sp_00000000000000ab', createdAt: at, updatedAt: at, placeId: 'PLACEtest', status: 'collecting', costUsd: 0, attempts: 0 },
-    { transport, review: false, collect: async () => ({ ...plan, stop: 'the listing\'s status is CLOSED_PERMANENTLY' }), prepare: async () => base });
+    { transport, review: false, direction: false, collect: async () => ({ ...plan, stop: 'the listing\'s status is CLOSED_PERMANENTLY' }), prepare: async () => base });
   assert.equal(stopped.status, 'stopped'); assert.equal(requests.length, 2, 'no AI call for a stopped listing');
 });
 
@@ -214,7 +215,7 @@ test('a quote request\'s photo: upright, at most 1600 px, no camera metadata, ke
   const { studioDocs } = await import('../src/store.js');
   const at = new Date().toISOString();
   const transport = { via: 'fake' as const, model: 'claude-opus-5-5', async call() { return { data: answer(), usage: { via: 'fake' as const, model: 'claude-opus-5-5', inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0, costBasis: 'reported' as const } }; } };
-  await runSplashJob({ id: 'sp_00000000000000ac', createdAt: at, updatedAt: at, placeId: 'PLACEtest', status: 'collecting', costUsd: 0, attempts: 0 }, { transport, review: false, images: false, collect: async () => plan, prepare: async () => base });
+  await runSplashJob({ id: 'sp_00000000000000ac', createdAt: at, updatedAt: at, placeId: 'PLACEtest', status: 'collecting', costUsd: 0, attempts: 0 }, { transport, review: false, images: false, direction: false, collect: async () => plan, prepare: async () => base });
   const camera = await sharp({ create: { width: 4000, height: 3000, channels: 3, background: '#556677' } }).withExif({ IFD0: { Make: 'TestCam', Model: 'Phone 1' } }).jpeg().toBuffer();
   assert.ok((await sharp(camera).metadata()).exif, 'the test photo carries camera metadata');
   const lead = await saveSplashLead('sp_00000000000000ac', { name: 'Test Visitor', phone: '5125550199', need: 'Leaking pipe under the sink' }, { buffer: camera, mimetype: 'image/jpeg' });

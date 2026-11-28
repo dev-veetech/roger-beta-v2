@@ -18,7 +18,7 @@ const { splashFixtures } = await import('./splash-fixtures.js');
 const fx = await splashFixtures();
 type SplashJob = Awaited<ReturnType<typeof jobs.getSplashJob>> & object;
 
-const opts = (transport = fx.fakeTransport().transport) => ({ transport, review: false as const, images: false as const, collect: async () => fx.plan, prepare: async () => fx.base });
+const opts = (transport = fx.fakeTransport().transport) => ({ transport, review: false as const, images: false as const, direction: false as const, collect: async () => fx.plan, prepare: async () => fx.base });
 const stub = (id: string, over: Partial<SplashJob> = {}): SplashJob => ({
   id, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), placeId: 'PLACEtest', status: 'ready', costUsd: 0.3, attempts: 1,
   plan: { ...fx.plan, questions: [{ field: 'hours', text: 'Your opening hours: your website says "9–5", but your Google listing says "8–5". Which is right?' }, { field: 'website', text: 'Is ridgeline.example still your website?', yes: 'https://ridgeline.example/' }] },

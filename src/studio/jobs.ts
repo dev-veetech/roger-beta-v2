@@ -228,7 +228,7 @@ async function run(id: string, hooks: JobHooks): Promise<StudioJob> {
 }
 
 // ───────────────────────── saved briefs ─────────────────────────
-export interface BriefIndex { businessKey: string; latest: number; revisions: { revision: number; briefHash: string; snapshotId: string; jobId: string; at: string; /** later snapshots whose content gave the same brief */ alsoFrom?: string[] }[] }
+export interface BriefIndex { businessKey: string; latest: number; revisions: { revision: number; briefHash: string; snapshotId: string; jobId: string; at: string; /** later snapshots whose content gave the same brief */ alsoFrom?: string[]; /** a revision made as a copy of an earlier one's content (made latest on purpose, with its own staff notes), and why */ copyOf?: number; reason?: string }[] }
 
 /** Save a brief and its inventory as a revision of the business; the same content keeps the same revision. */
 export async function saveBrief(brief: BusinessBrief, inventory: SiteInventory, jobId: string): Promise<{ revision: number; created: boolean }> {

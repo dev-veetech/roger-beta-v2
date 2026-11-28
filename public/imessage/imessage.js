@@ -19,9 +19,13 @@ const postJson = async (path, body) => {
 // One conversation per browser until "Restart". The server saves every message (data/conversations/),
 // so a reload or a server restart picks the conversation back up.
 // a test intake for this simulator tab (?intake=custom: the custom full-site path with staff review); none for clients
-const INTAKE = (() => { const v = new URLSearchParams(location.search).get('intake'); return v === 'custom' ? v : ''; })();
+const INTAKE = (() => { const v = new URLSearchParams(location.search).get('intake'); return v === 'custom' || v === 'v2' ? v : ''; })();
+// V2 (Phase 1): its own inbound and conversation endpoints; everything else in this file is shared
+const V2 = INTAKE === 'v2';
+const INBOUND = V2 ? '/api/v2/inbound' : '/api/imessage/inbound';
+const convoUrl = (f) => `${V2 ? '/api/v2/conversations/' : '/api/conversations/'}${encodeURIComponent(f)}`;
 // an invited beta tester's token (from the invite link; kept for this browser so a reload keeps working)
-const INVITE = (() => { if (!INTAKE) return ''; const q = new URLSearchParams(location.search).get('invite'); try { if (q) localStorage.setItem('roger-imsg-invite', q); return q || localStorage.getItem('roger-imsg-invite') || ''; } catch { return q || ''; } })();
+const INVITE = (() => { if (!INTAKE || V2) return ''; const q = new URLSearchParams(location.search).get('invite'); try { if (q) localStorage.setItem('roger-imsg-invite', q); return q || localStorage.getItem('roger-imsg-invite') || ''; } catch { return q || ''; } })();
 const CONVO_OPTS = INVITE ? { headers: { 'x-roger-invite': INVITE } } : {};
 const FROM_KEY = INTAKE ? `roger-imsg-from-${INTAKE}` : 'roger-imsg-from';
 const newFrom = () => `imsg-${Math.random().toString(36).slice(2, 8)}`;
@@ -112,7 +116,7 @@ async function waitForLater(count) {
   showTyping();
   for (;;) {
     await sleep(1500);
-    const c = await fetch(`/api/conversations/${encodeURIComponent(from)}`, CONVO_OPTS).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    const c = await fetch(convoUrl(from), CONVO_OPTS).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     if (!c || c.pending) continue;
     if (c.messages.length <= count) { hideTyping(); return [{ quickReplies: ['Is my preview ready?'] }]; } // the build died (server restart); Roger explains on the next text
     const later = c.messages.slice(count).filter((m) => m.dir === 'out');
@@ -135,7 +139,7 @@ async function send(raw) {
   showTyping();
   try {
     // async: a build answers "On it" now and sends the preview when it's done, however long that takes
-    const res = await postJson('/api/imessage/inbound', { from, text, async: true, ...(INTAKE ? { intake: INTAKE } : {}), ...(INVITE ? { invite: INVITE } : {}) });
+    const res = await postJson(INBOUND, { from, text, async: true, ...(INTAKE && !V2 ? { intake: INTAKE } : {}), ...(INVITE ? { invite: INVITE } : {}) });
     setReceipt(row, `<b>Read</b> ${timeNow()}`);
     let replies = res.replies;
     await showReplies(replies);
@@ -190,10 +194,10 @@ setSuggest(START);
 
 /* messages Roger sends on its own later (the new site's score after a preview): checked quietly every few seconds */
 let seen = 0;
-const savedCount = () => fetch(`/api/conversations/${encodeURIComponent(from)}`, CONVO_OPTS).then((r) => (r.ok ? r.json() : null)).then((c) => c?.messages?.length || 0).catch(() => 0);
+const savedCount = () => fetch(convoUrl(from), CONVO_OPTS).then((r) => (r.ok ? r.json() : null)).then((c) => c?.messages?.length || 0).catch(() => 0);
 setInterval(async () => {
   if (busy || document.hidden || !seen) return;
-  const c = await fetch(`/api/conversations/${encodeURIComponent(from)}`, CONVO_OPTS).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const c = await fetch(convoUrl(from), CONVO_OPTS).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   if (!c || (c.pending && !INTAKE) || busy || c.messages.length <= seen) return;
   const later = c.messages.slice(seen).filter((m) => m.dir === 'out');
   seen = c.messages.length;
@@ -203,7 +207,7 @@ setInterval(async () => {
 }, 4000);
 
 /* pick up a saved conversation after a reload */
-if (stored) fetch(`/api/conversations/${encodeURIComponent(from)}`, CONVO_OPTS).then((r) => (r.ok ? r.json() : null)).then((c) => {
+if (stored) fetch(convoUrl(from), CONVO_OPTS).then((r) => (r.ok ? r.json() : null)).then((c) => {
   if (!c?.messages?.length || log.querySelector('.row')) return; // nothing saved, or the user already started typing
   const started = new Date(c.startedAt);
   $('#today').textContent = `${started.toDateString() === new Date().toDateString() ? 'Today' : started.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })} ${started.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`;
@@ -227,13 +231,13 @@ if (stored) fetch(`/api/conversations/${encodeURIComponent(from)}`, CONVO_OPTS).
 /* presenter panel: what's live, what's mocked, and things to try */
 fetch('/api/health').then((r) => r.json()).then((h) => {
   const claude = h.claudeVia === 'cli' ? ['on', `Local Claude Code · ${h.model}`] : h.claudeVia === 'api' ? ['on', `Claude API · ${h.model}`] : ['', 'Off (template replies)'];
-  $('#status').innerHTML = (INTAKE ? `<div><dt>Preview</dt><dd class="warn">Custom full site${INVITE ? ' · invited beta' : ''}<span id="staffReview" hidden> · <a href="/app/imessage-reviews.html" target="_blank" rel="noopener">staff review</a></span></dd></div>` : '') + `<div><dt>Google data</dt><dd class="${h.mock ? 'warn' : 'on'}">${h.mock ? 'Sample businesses (mock)' : 'Live Google Places'}</dd></div>`
+  $('#status').innerHTML = (INTAKE ? `<div><dt>Preview</dt><dd class="${V2 ? 'on' : 'warn'}">${V2 ? 'V2 · designed preview from saved research' : 'Custom full site'}${INVITE ? ' · invited beta' : ''}<span id="staffReview" hidden${V2 ? ' data-v2' : ''}> · <a href="/app/imessage-reviews.html" target="_blank" rel="noopener">staff review</a></span></dd></div>` : '') + `<div><dt>Google data</dt><dd class="${h.mock ? 'warn' : 'on'}">${h.mock ? 'Sample businesses (mock)' : 'Live Google Places'}</dd></div>`
     + `<div><dt>Claude</dt><dd class="${claude[0]}">${esc(claude[1])}</dd></div>`;
-  const tries = h.mock
+  const tries = V2 ? ['Hi Roger'] : h.mock
     ? ['Hi', 'Summit Peak Roofing 78704', 'BlueLine Plumbing Denver', 'Greenway Lawn Landscape Charlotte', 'ComfortPro Heating Air Tempe']
     : ['Hi'];
   $('#tries').innerHTML = tries.map((t) => `<button type="button">${esc(t)}</button>`).join('')
-    + `<p>${h.mock ? 'Summit Peak has an outdated website, so it gets the audit step. The others go straight to the new-site offer.' : 'Then send a real business name and ZIP, a Google Maps link, or the business website.'}</p>`;
+    + `<p>${V2 ? 'Then send the name and town of a business Roger has already researched. V2 designs one private preview per business (one capped Claude call; Google photos and reviews shown live with their attribution; no image generation).' : h.mock ? 'Summit Peak has an outdated website, so it gets the audit step. The others go straight to the new-site offer.' : 'Then send a real business name and ZIP, a Google Maps link, or the business website.'}</p>`;
   $('#tries').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => send(b.textContent)));
 }).catch(() => {});
 
@@ -243,5 +247,5 @@ if (matchMedia('(min-width: 821px)').matches) input.focus({ preventScroll: true 
 fetch('/api/staff/me').then((r) => r.json()).then((m) => {
   if (!m?.staff) return;
   document.getElementById('openStudio')?.removeAttribute('hidden');
-  document.getElementById('staffReview')?.removeAttribute('hidden');
+  const sr = document.getElementById('staffReview'); if (sr && !sr.hasAttribute('data-v2')) sr.removeAttribute('hidden'); // (V2 has no custom-intake review screen)
 }).catch(() => {});

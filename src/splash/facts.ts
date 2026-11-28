@@ -73,6 +73,24 @@ export function ownerQuestions(sheet: FactSheet, extra: { tradeUnsure?: { words:
   const shown = (v: Fact['value']) => (Array.isArray(v) ? v.join('; ') : String(v));
   const qs: OwnerQuestion[] = conflicts.map((c) => ({ field: c.field, text: `Your ${FIELD_WORDS[c.field] ?? c.field.replace(/_/g, ' ')}: ${SAYS[c.used.source]} "${shown(c.used.value)}", but ${SAYS[c.others[0].source]} "${shown(c.others[0].value)}". Which is right?` }));
   if (extra.tradeUnsure) qs.push({ field: 'trade', text: `Is your business ${extra.tradeUnsure.words}? If not, what do you do?`, ...(extra.tradeUnsure.id ? { yes: extra.tradeUnsure.id } : {}) });
+  // an address with a phrase repeated side by side ("Block A-2 Block A 2"): shown exactly as verified, and the owner asked
+  const addr = sheet.facts.find((f) => f.field === 'address');
+  const twice = addr && !conflicts.some((c) => c.field === 'address') ? repeatedPhrase(String(addr.value)) : undefined;
+  if (addr && twice) qs.push(addressQuestion(String(addr.value), twice));
   qs.push(...(extra.notes ?? []));
   return qs.slice(0, 5);
 }
+
+/** a phrase of an address repeated side by side, spelling aside ("Block A-2 Block A 2" → "Block A-2"), or none */
+export function repeatedPhrase(address: string): string | undefined {
+  const words = address.split(/[\s,]+/).filter(Boolean);
+  const key = (w: string[]) => w.join('').toLowerCase().replace(/[^a-z0-9]/g, '');
+  // (the repeat may be split differently: "Block A-2" then "Block A 2")
+  for (let n = 1; n <= 3; n++) for (let m = 1; m <= 4; m++) for (let i = 0; i + n + m <= words.length; i++) {
+    const a = words.slice(i, i + n), b = words.slice(i + n, i + n + m);
+    if (key(a).length >= 3 && /[a-z]/i.test(key(a)) && /\d/.test(key(a)) && key(a) === key(b)) return a.join(' ');
+  }
+  return undefined;
+}
+/** the owner question about an address that repeats a phrase (the address itself is left exactly as verified) */
+export const addressQuestion = (address: string, phrase: string): OwnerQuestion => ({ field: 'address', text: `Your address shows as "${address}", with "${phrase}" twice. Is that how it should read? If not, how should it read?` });

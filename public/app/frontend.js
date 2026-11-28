@@ -404,7 +404,12 @@
     $('result-title').textContent = 'Splash page preview'; $('result-tag').textContent = job.reused ? 'Updated facts, same design' : 'Splash page';
     $('idea').textContent = job.idea || '';
     const screens = (job.plan?.screen_plan?.screens || []).map((s) => s.label || s.screen).join(' → ');
-    $('page-tabs').innerHTML = `<button type="button" role="tab" data-url="${esc(job.previewUrl)}" aria-selected="true">Splash page${screens ? ` · ${esc(screens)}` : ''}</button>`;
+    // a site of two or three pages: a tab per page
+    const pages = (job.pageUrls || []).length > 1 ? job.pageUrls : null;
+    $('page-tabs').innerHTML = pages
+      ? pages.map((p, i) => `<button type="button" role="tab" data-url="${esc(p.url)}" aria-selected="${i === 0}">${esc(p.label)}${i === 0 && screens ? ` · ${esc(screens)}` : ''}</button>`).join('')
+      : `<button type="button" role="tab" data-url="${esc(job.previewUrl)}" aria-selected="true">Splash page${screens ? ` · ${esc(screens)}` : ''}</button>`;
+    if (job.design) $('idea').textContent = `${job.idea || ''} Direction: ${job.design.family}, ${job.design.hero.layout} hero, headline idea "${job.design.headline.text}".`;
     showPage(job.previewUrl);
     renderSplashQa(job);
   }

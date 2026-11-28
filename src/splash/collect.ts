@@ -199,7 +199,7 @@ export async function collectSplash(placeId: string, opts: { research?: boolean 
   const stale = !siteOnly && brief && places.websiteUri && brief.route !== 'website';
   let siteDown = '';
   if (!siteOnly && (!brief || stale) && opts.research !== false) {
-    const job = await startStudioJob(places.websiteUri ? { website: places.websiteUri } : { google: placeId }, {}, { maxPages: 25 });
+    const job = await startStudioJob(places.websiteUri ? { website: places.websiteUri } : { google: placeId }, {}, { maxPages: 10 });
     const done = await runStudioJob(job.id);
     if (done.status === 'done' && done.businessKey === businessKey) ({ brief, inventory } = await getBrief(businessKey, done.revision));
     // the website on the listing could not be read: the page is built from the listing, and the owner is asked
@@ -221,7 +221,7 @@ export async function collectSplash(placeId: string, opts: { research?: boolean 
     ...(siteDown ? [{ field: 'website', text: `Your Google listing links to ${siteDown}, but it didn't load when I checked. Is that still your website?`, yes: siteDown }] : []),
     ...extras.injection.map((i) => ({ field: 'note', text: `A page on your website (${i.url}) has text addressed to an AI assistant. I ignored it; is it meant to be there?` })),
   ];
-  const questions = ownerQuestions(sheet, { tradeUnsure: choice.askOwner && choice.guess ? { words: `a ${choice.guess.label.toLowerCase()}`, id: choice.guess.id } : undefined, notes });
+  const questions = ownerQuestions(sheet, { tradeUnsure: choice.askOwner && choice.guess ? { words: `${/^[aeiou]/i.test(choice.guess.label) ? 'an' : 'a'} ${choice.guess.label.toLowerCase()}`, id: choice.guess.id } : undefined, notes });
   return {
     placeId, businessKey, revision: brief?.revision,
     trade: { row: row.id, confidence: choice.confidence, via: choice.via, ...(choice.secondary ? { secondary: choice.secondary.id } : {}) },

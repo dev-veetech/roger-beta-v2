@@ -31,6 +31,8 @@ export interface TradeChoice {
 
 export const CONFIDENT = 0.7;
 const GENERIC_TYPES = new Set(['store', 'food', 'point_of_interest', 'establishment', 'health', 'finance']);
+/** Google categories that say nothing about the trade */
+const GENERIC_CATEGORY = /^(store|shop|business|service|services|establishment|point of interest|company|corporate office|office|local business)$/i;
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const hits = (text: string, row: TradeRow) => row.keywords.filter((k) => new RegExp(`(^|[^a-z])${esc(k)}([^a-z]|$)`, 'i').test(text)).length;
 
@@ -67,6 +69,10 @@ export function classifyTrade(s: TradeSignals): TradeChoice {
   // 5. the website's words: confident only when several of a trade's words appear
   const site = s.websiteText ?? '';
   const bySite = PLAYBOOK.map((r) => ({ r, n: hits(site, r) })).filter((x) => x.n).sort((a, b) => b.n - a.n)[0];
-  if (bySite) return done(bySite.r, bySite.n >= 3 ? 0.7 : 0.5, 'website');
+  // a specific Google category that no row covers (a coworking space): the generic row, under that category, and no weak
+  // guess from a few website words is put to the owner as their trade ("Is your business an auto repair?")
+  const specific = !!s.category?.trim() && !GENERIC_CATEGORY.test(s.category.trim());
+  if (bySite && (bySite.n >= 3 || !specific)) return done(bySite.r, bySite.n >= 3 ? 0.7 : 0.5, 'website');
+  if (specific) return { row: GENERIC_ROW, confidence: 0.6, via: 'category', askOwner: false };
   return { row: GENERIC_ROW, confidence: 0, via: 'fallback', askOwner: true };
 }

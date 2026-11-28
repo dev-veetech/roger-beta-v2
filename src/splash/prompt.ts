@@ -12,6 +12,13 @@ Return JSON only: {"idea","design_tokens","meta_description","html","css","fonts
 - html: the body fragment: <header>, then <main> holding one <section id="SCREEN" data-screen="SCREEN"> per planned screen in the plan's order (exactly those screens), then an empty <footer></footer> (Roger builds the big footer from the facts).
 - css: all the styling. fonts: up to two Google Fonts family names (one display face and one text face, or one family).
 - motion: {"hero": {"treatment", "reason"}, "section": {"screen", "treatment", "reason"}}: the treatments you chose (see TREATMENTS below) and why, each reason naming this business's actual words, photo subjects or visitor task.
+- pages: when the brief lists site_pages, one entry per listed page: {"slug", "title", "html"}. Each html is that page's body fragment: the same <header> as Home, then <main> with an h1 (the page's title, plain) and its sections, then an empty <footer></footer>. The pages share your one css.
+
+SITE PAGES (only when the brief lists site_pages)
+- Every page's header links every page, Home included, with <a data-page="SLUG">Label</a> (Home is "home"); Roger supplies the addresses. Use the same header, type, colours and components on every page: one visual language.
+- Each page holds what its purpose says, from the facts only, bound exactly as on Home (data-fact, data-action, data-photo). Do not repeat Home's hero or screens on it, and do not pad it.
+- On Home, the offer screen shows a short selection and links to the offerings page (<a data-page="…">), and the where screen keeps the essentials and links to the visit or contact page. Home's sections still follow the plan.
+- Extra pages have no #hero, no data-rk-treatment and no data-rk-sequence; data-rk-anim reveals are fine.
 
 THE SCREENS
 Follow the screen plan exactly: same screens, same order, with the content it describes. A screen fills the viewport only when its content does. Merge nothing yourself and add no screens.
@@ -65,7 +72,7 @@ Your design tokens become CSS variables you can use: --rk-bg, --rk-text, --rk-pr
 - For a non-calm trade, choose ONE business-specific hero choreography with data-rk-sequence="editorial|scene-first|direct" on #hero. editorial: words lead, then the photos enter; useful when the business's own words have character. scene-first: its verified photo leads, then the headline and actions; useful when the photo carries the story. direct: photo and headline arrive together, then the action; useful when visitors need to act quickly. This controls timing independently of the hero layout, so two full-photo heroes need not move alike. Leave it off for a calm trade. State the reason for your choice in idea, citing this business's actual photo subject, line or main visitor task. Do not default to word-rise, parallax and magnetic hover on every page. Give one important screen its own reveal rhythm; keep other screens quiet. Preserve the main action's visibility without waiting for animation.
 
 DESIGN
-0. When the brief gives a DESIGN DIRECTION, it decides the look: hero composition (which side the photo sits, centred or stacked), header layout, type faces, button and card shapes, grounds, shadows or none, and the mood. Follow it fully, overriding the kit's default look with your own CSS where it says so (for example sharp corners, no eyebrow dash, centred copy, hard shadows, flat colour blocks). Points 1 and 2 below apply only where the direction is silent; every other rule still holds. Pages for different businesses must not share one template.
+0. When the brief gives a DESIGN DIRECTION, it decides the look: hero composition (which side the photo sits, centred or stacked), header layout, type faces, button and card shapes, grounds, shadows or none, and the mood. A direction given as JSON was made for this business: use its hero layout (data-rk-hero), its hero photo, its headline idea (refine the wording only within its sources), its fonts and colours (as design_tokens and fonts), its section order and its motion. Follow it fully, overriding the kit's default look with your own CSS where it says so (for example sharp corners, no eyebrow dash, centred copy, hard shadows, flat colour blocks). Points 1 and 2 below apply only where the direction is silent; every other rule still holds. Pages for different businesses must not share one template.
 1. Make it look current: big confident display type (tight leading, negative tracking), lots of space, large photography, a clear rhythm of screens (alternate grounds: background, surface, a dark or brand-coloured screen), depth through layered shadows, one or two marquee or oversized-type moments. Avoid the dated look: small timid headings, everything centred in boxes, thin borders everywhere, stock-like gradients, cramped sections.
 2. Choose the mood from the brand and trade: "dark" (cinematic: near-black ground, light text, photos glowing) or "light" (editorial: warm white or tinted ground). Food, beauty, hospitality and trades with strong photos often suit dark; health and calm trades suit light and soft.
 3. Brand: keep the given brand colour and logo; build the palette from them. Body text at 4.5:1 contrast or more, large text 3:1, on every ground including over photos.
@@ -87,15 +94,18 @@ export const SPLASH_SCHEMA = {
     html: { type: 'string', maxLength: 60000 },
     css: { type: 'string', maxLength: 40000 },
     fonts: { type: 'array', maxItems: 2, items: { type: 'string', maxLength: 60 } },
+    pages: { type: 'array', maxItems: 2, items: { type: 'object', additionalProperties: false, required: ['slug', 'title', 'html'], properties: { slug: { type: 'string', maxLength: 20 }, title: { type: 'string', maxLength: 60 }, html: { type: 'string', maxLength: 50000 } } } },
     motion: {
       type: 'object', additionalProperties: false,
       properties: {
-        hero: { type: 'object', additionalProperties: false, properties: { treatment: { type: 'string', maxLength: 20 }, reason: { type: 'string', maxLength: 400 } } },
-        section: { type: ['object', 'null'], additionalProperties: false, properties: { screen: { type: 'string', maxLength: 20 }, treatment: { type: 'string', maxLength: 20 }, reason: { type: 'string', maxLength: 400 } } },
+        hero: { type: 'object', additionalProperties: false, properties: { treatment: { type: 'string', maxLength: 20 }, reason: { type: 'string', maxLength: 800 } } },
+        section: { type: ['object', 'null'], additionalProperties: false, properties: { screen: { type: 'string', maxLength: 20 }, treatment: { type: 'string', maxLength: 20 }, reason: { type: 'string', maxLength: 800 } } },
       },
     },
   },
 };
 /** the motion a page chose: the hero's treatment and one important section's, with the reasons */
 export interface SplashMotion { hero?: { treatment: 'subtle' | 'spread' | 'unveil' | 'track'; reason: string }; section?: { screen: string; treatment: 'subtle' | 'spread' | 'unveil' | 'track'; reason: string } | null }
-export interface SplashCode { idea: string; design_tokens: Record<string, string>; meta_description: string; html: string; css: string; fonts: string[]; motion?: SplashMotion }
+/** a page beside Home: its slug, its title and its body fragment (it shares the site's one stylesheet) */
+export interface SplashSubpage { slug: string; title: string; html: string }
+export interface SplashCode { idea: string; design_tokens: Record<string, string>; meta_description: string; html: string; css: string; fonts: string[]; motion?: SplashMotion; pages?: SplashSubpage[] }

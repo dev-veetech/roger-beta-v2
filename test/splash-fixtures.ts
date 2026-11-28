@@ -1,8 +1,30 @@
 // A synthetic plumber for the splash tests: the plan, the generator's input, and an answer as Claude would give it.
 // Loaded after the test has set its environment (the source modules read it when they load).
+import { load } from 'cheerio';
 import type { SplashPlan } from '../src/splash/collect.js';
 import type { FrontendInput } from '../src/studio/frontend/page.js';
 import type { SplashCode } from '../src/splash/prompt.js';
+
+
+/** a stand-in's answer made to follow the HERO COMPOSITION a brief gives (kit 7): the hero's layout, composition and
+ *  photos, the header's navigation, the main action. The answer is otherwise unchanged. */
+export function followHeroPlan(code: SplashCode, prompt: string): SplashCode {
+  const m = /HERO COMPOSITION \(follow it exactly\): (.+)/.exec(prompt);
+  if (!m) return code;
+  const note = JSON.parse(m[1]) as { hero: Record<string, string>; header: Record<string, string>; photos_in_hero: string[]; cta: { primary: string } };
+  const $ = load(code.html, null, false);
+  const hero = $('#hero');
+  hero.attr('data-rk-hero', note.hero['data-rk-hero']).attr('data-rk-comp', note.hero['data-rk-comp']);
+  if (note.hero['data-rk-generated']) hero.attr('data-rk-generated', 'hero-art');
+  $('header').first().attr('data-rk-nav', note.header['data-rk-nav']);
+  if (!hero.find(`a[data-action="${note.cta.primary}"]`).length) hero.append(`<a data-action="${note.cta.primary}">Go</a>`);
+  hero.find('img').each((_, i) => { const box = $(i).closest('.ph, .rk-frame'); (box.length ? box : $(i)).remove(); });
+  const ids = note.photos_in_hero.map((p) => /data-photo="([^"]+)"/.exec(p)?.[1]).filter(Boolean) as string[];
+  const frame = (id: string) => `<figure class="rk-pin"><div class="rk-frame"><img data-photo="${id}"></div></figure>`;
+  if (note.hero['data-rk-comp'] === 'editorial-collage') hero.append(`<div class="rk-side" data-rk-side="a">${ids.slice(0, 2).map(frame).join('')}</div><div class="rk-side" data-rk-side="b">${ids.slice(2).map(frame).join('')}</div>`);
+  else if (ids.length) hero.append(`<div class="rk-hero__media"><div class="rk-frame"><img data-photo="${ids[0]}"></div></div>`);
+  return { ...code, html: $.html() };
+}
 
 export async function splashFixtures() {
   const { tradeRow } = await import('../src/splash/playbook.js');
@@ -48,7 +70,7 @@ export async function splashFixtures() {
     const calls: string[] = [];
     return { calls, transport: { via: 'fake' as const, model: 'claude-opus-5-5', async call(req: { prompt: string }) {
       calls.push(req.prompt);
-      return { data: answer(), usage: { via: 'fake' as const, model: 'claude-opus-5-5', inputTokens: 10, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.05, costBasis: 'reported' as const } };
+      return { data: followHeroPlan(answer(), req.prompt), usage: { via: 'fake' as const, model: 'claude-opus-5-5', inputTokens: 10, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.05, costBasis: 'reported' as const } };
     } } };
   };
   return { at, F, row, material, plan, base, input, answer, fakeTransport };
