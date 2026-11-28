@@ -156,7 +156,7 @@ export function settle(s: CustomSession) {
  * author credited; otherwise Roger's own card image), its name, address and rating. Tapping it opens the listing in
  * Google Maps, so the customer can see it is theirs. With no link for it, the listing is a plain message instead.
  */
-async function listingCard(c: BusinessCandidate, n?: number, choice?: string): Promise<CustomReply> {
+export async function listingCard(c: BusinessCandidate, n?: number, choice?: string): Promise<CustomReply> {
   const title = `${n ? `${n}. ` : ''}${c.name}`;
   const card = await discovery.card(c).catch(() => undefined);
   const rating = c.rating ? `★ ${c.rating.toFixed(1)}${c.reviewCount ? ` (${c.reviewCount} reviews)` : ''}` : '';

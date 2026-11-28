@@ -93,7 +93,7 @@ export interface V2Version {
   sharedAt?: string; approvedBy?: string; approvedAt?: string;
 }
 export type RunStage = 'start' | 'choose' | 'confirm' | 'researching' | 'building' | 'asking' | 'review' | 'held';
-export interface V2Candidate { placeId: string; businessKey: string; name: string; address?: string }
+export interface V2Candidate { placeId: string; businessKey: string; name: string; address?: string; rating?: number; reviewCount?: number; mapsUrl?: string }
 export interface V2Run {
   id: string; from: string; createdAt: string; updatedAt: string; stage: RunStage;
   choices?: V2Candidate[]; candidate?: V2Candidate; confirmedAt?: string;
@@ -113,7 +113,9 @@ export interface V2Run {
   /** what V2 spent on this run: Claude (actual, from the usage records), images (none: no Higgsfield) */
   costs: { aiUsd: number; imageUsd: number; googleCalls: number };
 }
-export interface V2Message { dir: 'in' | 'out'; text?: string; url?: string; title?: string; subtitle?: string; quickReplies?: string[]; at: string }
+export interface V2Message { dir: 'in' | 'out'; text?: string; url?: string; title?: string; subtitle?: string; quickReplies?: string[]; at: string;
+  /** a card's picture, and the text its "This is my business" button sends */
+  image?: string; choice?: string }
 export interface V2Conversation { from: string; startedAt: string; runId?: string; messages: V2Message[]; pending?: boolean }
 
 /** a checked copy of the business's own logo, held by Roger (the business's own image, not Google content) */

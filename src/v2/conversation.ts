@@ -11,6 +11,8 @@ import { getRun, launchBuild, newRun, queueVersion, updateConversation, updateRu
 import type { V2Candidate, V2Message, V2Run } from './types.js';
 import { v2Live } from './config.js';
 import { chargeInvite, hasResearch, inviteProblem, limitText, startResearch } from './research.js';
+import { listingCard } from '../imessage/custom-flow.js';
+import type { BusinessCandidate } from '../types.js';
 
 const now = () => new Date().toISOString();
 const out = (text: string, quickReplies?: string[]): V2Message => ({ dir: 'out', text, at: now(), ...(quickReplies ? { quickReplies } : {}) });
@@ -34,14 +36,28 @@ export function readAnswer(field: string, text: string): string | string[] | nul
   return null;
 }
 const confirmText = (c: V2Candidate) => `Is this your business?\n${c.name}${c.address ? `\n${c.address}` : ''}`;
-const candidateOf = (c: { placeId: string; name: string; address?: string }): V2Candidate => ({ placeId: c.placeId, businessKey: `place-${c.placeId}`, name: c.name, ...(c.address ? { address: c.address } : {}) });
+const candidateOf = (c: { placeId: string; name: string; address?: string; rating?: number; reviewCount?: number; mapsUrl?: string }): V2Candidate => ({ placeId: c.placeId, businessKey: `place-${c.placeId}`, name: c.name,
+  ...(c.address ? { address: c.address } : {}), ...(c.rating ? { rating: c.rating } : {}), ...(c.reviewCount ? { reviewCount: c.reviewCount } : {}), ...(c.mapsUrl ? { mapsUrl: c.mapsUrl } : {}) });
+const YES_REPLY = "Yes, that's us", NO_REPLY = "No, that's not it", NONE_REPLY = 'None of these';
+const NONE = /^\s*(none( of (these|them))?|neither)\b/i;
+/** a business found for the customer, as a card: its Google photo (credited), name, address and rating; tapping it opens
+ *  the listing in Google Maps, and its button sends `choice` (a plain message when there is no card for it) */
+async function cardOf(c: V2Candidate, n?: number, choice?: string): Promise<V2Message> {
+  const plain = { text: [`${n ? `${n}. ` : ''}${c.name}`, c.address].filter(Boolean).join('\n') };
+  const r: { text: string; url?: string; title?: string; subtitle?: string; image?: string; choice?: string } = await listingCard({ placeId: c.placeId, name: c.name, address: c.address, rating: c.rating, reviewCount: c.reviewCount, mapsUrl: c.mapsUrl } as BusinessCandidate, n, choice).catch(() => plain);
+  return r.url ? { dir: 'out', at: now(), text: '', url: r.url, title: r.title, subtitle: r.subtitle, ...(r.image ? { image: r.image } : {}), ...(r.choice ? { choice: r.choice } : {}) } : out(r.text);
+}
+/** "Is this your business?" with the business's card and its yes/no replies */
+const confirmCards = async (c: V2Candidate): Promise<V2Message[]> => [out('Is this your business?'), await cardOf(c, undefined, YES_REPLY),
+  out(`Tap "This is my business" to start your preview. If it isn't yours, reply "No" or send me its name exactly as it shows on Google Maps.`, [YES_REPLY, NO_REPLY])];
 
 async function step(run: V2Run, text: string, at: string): Promise<{ replies: V2Message[]; build?: number }> {
   switch (run.stage) {
     case 'start': case 'choose': {
       if (run.stage === 'choose' && run.choices?.length) {
         const pick = /^\s*(\d)\s*$/.test(text) ? run.choices[Number(text.trim()) - 1] : run.choices.find((c) => nameSimilarity(c.name, text) >= 0.85);
-        if (pick) { await updateRun(run.id, (r) => { r.candidate = pick; r.stage = 'confirm'; delete r.choices; }); return { replies: [out(confirmText(pick), ["Yes, that's us", "No, that's not it"])] }; }
+        if (pick) { await updateRun(run.id, (r) => { r.candidate = pick; r.stage = 'confirm'; delete r.choices; }); return { replies: await confirmCards(pick) }; }
+        if (NONE.test(text)) { await updateRun(run.id, (r) => { r.stage = 'start'; delete r.choices; }); return { replies: [out("No problem. Send me the business's name exactly as it shows on Google Maps, with the town.")] }; }
       }
       if (GREETING.test(text)) return { replies: [out(`Hi! I'm Roger. I can put together a preview of a website for your business. ${ASK_NAME}`)] };
       let res = await resolveBusiness({ text }, { search: savedBusinessSearch });
@@ -54,7 +70,7 @@ async function step(run: V2Run, text: string, at: string): Promise<{ replies: V2
       if (res.status === 'confirmed') {
         const c = candidateOf(res.candidate);
         await updateRun(run.id, (r) => { r.candidate = c; r.stage = 'confirm'; delete r.choices; });
-        return { replies: [out(confirmText(c), ["Yes, that's us", "No, that's not it"])] };
+        return { replies: await confirmCards(c) };
       }
       // only businesses whose name is close to the one given are offered (never a list of other researched businesses)
       const given = parseBusinessInput({ text }).name ?? text;
@@ -62,8 +78,16 @@ async function step(run: V2Run, text: string, at: string): Promise<{ replies: V2
       const close = res.candidates.filter((c) => nameSimilarity(c.name, given) >= 0.6 || nameMatch(c.name, text) >= 0.5);
       if (close.length) {
         const choices = close.slice(0, 3).map(candidateOf);
+        // one business: straight to "is this yours?" with its card
+        if (choices.length === 1) {
+          await updateRun(run.id, (r) => { r.candidate = choices[0]; r.stage = 'confirm'; delete r.choices; });
+          return { replies: [out('I found this business on Google.'), ...await confirmCards(choices[0])] };
+        }
+        // several: a card each, each with its own button
         await updateRun(run.id, (r) => { r.choices = choices; r.stage = 'choose'; });
-        return { replies: [out(`I found ${choices.length === 1 ? 'one that might be it' : 'a few'}. Which one is yours?\n${choices.map((c, i) => `${i + 1}. ${c.name}${c.address ? `, ${c.address}` : ''}`).join('\n')}`, choices.map((_, i) => String(i + 1)))] };
+        const labels = choices.map((_, i) => String(i + 1));
+        return { replies: [out(`I found ${choices.length} businesses on Google. Which one is yours?`), ...await Promise.all(choices.map((c, i) => cardOf(c, i + 1, labels[i]))),
+          out(`Tap "This is my business" under yours. If none of these is yours, tap "${NONE_REPLY}".`, [...labels, NONE_REPLY])] };
       }
       return { replies: [out(v2Live()
         ? `I couldn't find that business on Google. Could you send its name exactly as it shows on Google Maps, with the town?`
@@ -89,7 +113,7 @@ async function step(run: V2Run, text: string, at: string): Promise<{ replies: V2
         return { replies: [out("Great. I'm making a first preview from what I already know about the business. The link will be here in a moment.")], build: n };
       }
       if (NO.test(text)) { await updateRun(run.id, (r) => { r.stage = 'start'; delete r.candidate; }); return { replies: [out(`No problem. ${ASK_NAME}`)] }; }
-      return { replies: [out(`Sorry, I just need a yes or no. ${confirmText(run.candidate!)}`, ["Yes, that's us", "No, that's not it"])] };
+      return { replies: [out(`Sorry, I just need a yes or no. ${confirmText(run.candidate!)}`, [YES_REPLY, NO_REPLY])] };
     }
     case 'asking': {
       const field = run.asked!.field;

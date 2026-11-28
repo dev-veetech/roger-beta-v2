@@ -86,6 +86,8 @@ const BASE = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 process.env.ROGER_PUBLIC_ORIGIN = BASE;
 test.after(() => { server.close(); globalThis.fetch = realFetch; D.setV2Transport(undefined); });
 const say = async (from: string, text: string) => (await realFetch(`${BASE}/api/v2/inbound`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ from, text }) })).json() as Promise<{ replies: { text?: string; url?: string }[]; pending: boolean }>;
+/** a preview link message (not a business card, which links to the listing) */
+const isPreview = (m: { url?: string }) => /\/v2\/p\/[a-f0-9]{32}$/.test(m.url ?? '');
 const convo = async (from: string) => (await realFetch(`${BASE}/api/v2/conversations/${from}`)).json() as Promise<{ runId: string; messages: { dir: string; text?: string; url?: string }[] }>;
 async function until<T>(fn: () => Promise<T | undefined>, ms = 120_000): Promise<T> { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 300)); } }
 const ridge = async () => buildV2Brief((await getBrief('place-PLACEridge')).brief as never);
@@ -162,10 +164,12 @@ test('the journey: text → confirmation → designed preview at a private link 
   D.setV2Transport(fake.transport as never);
   const from = 'imsg-test01';
   assert.match((await say(from, 'Hi Roger')).replies[0].text!, /name of your business/);
-  assert.match((await say(from, 'Ridge Line Plumbing, Austin TX')).replies[0].text!, /Is this your business\?\nRidge Line Plumbing/);
+  const confirm = (await say(from, 'Ridge Line Plumbing, Austin TX')).replies as { text?: string; title?: string; choice?: string }[];
+  assert.equal(confirm[0].text, 'Is this your business?');
+  assert.ok(confirm.some((r) => /Ridge Line Plumbing/.test(r.title ?? r.text ?? '')), 'the business is shown (as a card when it has a listing link)');
   assert.equal((await say(from, "Yes, that's us")).pending, true);
-  const first = await until(async () => { const m = (await convo(from)).messages; return m.some((x) => x.url) && m.at(-1)?.text?.includes('services') ? m : undefined; });
-  const link = first.find((m) => m.url)!.url!;
+  const first = await until(async () => { const m = (await convo(from)).messages; return m.some(isPreview) && m.at(-1)?.text?.includes('services') ? m : undefined; });
+  const link = first.find(isPreview)!.url!;
   assert.match(link, /\/v2\/p\/[a-f0-9]{32}$/);
   const res = await realFetch(link);
   assert.equal(res.status, 200); assert.equal(res.headers.get('cache-control'), 'no-store'); assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
@@ -182,7 +186,7 @@ test('the journey: text → confirmation → designed preview at a private link 
   assert.equal(r.versions[0].check!.render.ran, true);
 
   assert.match((await say(from, 'Drain cleaning, water heaters and leak repair')).replies[0].text!, /Updating your preview/);
-  await until(async () => ((await convo(from)).messages.filter((x) => x.url).length >= 2 ? true : undefined));
+  await until(async () => ((await convo(from)).messages.filter(isPreview).length >= 2 ? true : undefined));
   html = await (await realFetch(link)).text();
   assert.match(html, /<li>Drain cleaning<\/li>/); assert.match(html, /version 2/);
   assert.equal(fake.calls.length, 2, 'the owner\'s answer reuses the design: no second design call');
@@ -207,7 +211,7 @@ test('staff recheck: a held version is checked again from its saved design with 
   const from = 'imsg-recheck1';
   await say(from, 'Ridge Line Plumbing, Austin TX');
   await say(from, 'yes');
-  await until(async () => ((await convo(from)).messages.some((m) => m.url) ? true : undefined));
+  await until(async () => ((await convo(from)).messages.some(isPreview) ? true : undefined));
   const runId = (await convo(from)).runId;
   // as if a Roger-side fault had held it: a draft, the conversation waiting for a person
   await V.updateRun(runId, (r) => { r.versions[0].state = 'draft'; delete r.versions[0].sharedAt; r.stage = 'held'; delete r.asked; });
@@ -456,7 +460,7 @@ test('staff changes reach the link at once but the customer gets one text after 
   D.setV2Transport(fake.transport as never);
   const from = 'imsg-batch1';
   await say(from, 'Ridge Line Plumbing, Austin TX'); await say(from, 'yes');
-  await until(async () => ((await convo(from)).messages.some((m) => m.url) ? true : undefined));
+  await until(async () => ((await convo(from)).messages.some(isPreview) ? true : undefined));
   const runId = (await convo(from)).runId;
   const texts = async () => (await convo(from)).messages.filter((m) => m.dir === 'out').length;
   const before = await texts();
@@ -577,7 +581,7 @@ test('an owner who mistypes the name still finds their business: one-letter typo
   const from = `imsg-typo${Date.now().toString(36)}`;
   await say(from, 'Hi Roger');
   const r = await say(from, 'Rdige Lines Plumbing');
-  const text = r.replies.map((x: { text?: string }) => x.text ?? '').join(' ');
-  assert.match(text, /might be it|Which one is yours/);
+  const text = r.replies.map((x: { text?: string; title?: string }) => `${x.text ?? ''} ${x.title ?? ''}`).join(' ');
+  assert.match(text, /Is this your business\?|Which one is yours/);
   assert.match(text, /Ridge Line Plumbing/);
 });

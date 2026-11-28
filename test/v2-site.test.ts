@@ -50,10 +50,15 @@ test('a client with a private invite link: finds a business Roger has not resear
   const from = 'imsg-client1';
   await say(from, 'Hi Roger');
   // other plumbers share only the trade word: just this business is offered
-  const found = await say(from, 'BlueLine Plumbing Denver');
-  assert.match(found.replies[0].text, /one that might be it[\s\S]*1\. BlueLine Plumbing & Drain/);
-  assert.doesNotMatch(found.replies[0].text, /Copperleaf|Hearthstone/);
-  assert.match((await say(from, '1')).replies[0].text, /Is this your business\?\nBlueLine Plumbing/);
+  // one business found: "Is this your business?" with its card (photo, name, address, rating) and its button
+  const found = (await say(from, 'BlueLine Plumbing Denver')) as unknown as { replies: { text: string; title?: string; url?: string; subtitle?: string; choice?: string; quickReplies?: string[] }[] };
+  assert.deepEqual(found.replies.map((r) => r.text).slice(0, 2), ['I found this business on Google.', 'Is this your business?']);
+  const card = found.replies[2];
+  assert.deepEqual([card.title, card.choice], ['BlueLine Plumbing & Drain', "Yes, that's us"]);
+  assert.ok(card.url, 'the card opens the listing');
+  assert.match(card.subtitle!, /Kalamath St/);
+  assert.deepEqual(found.replies[3].quickReplies, ["Yes, that's us", "No, that's not it"]);
+  assert.doesNotMatch(JSON.stringify(found.replies), /Copperleaf|Hearthstone/);
   const yes = await say(from, "Yes, that's us");
   assert.match(yes.replies[0].text, /looking up your business first/);
   // the conversation is the invite's, and readable with the invite (not by another invite or without one)
@@ -78,7 +83,7 @@ test('research that fails or finds another listing is held for a person at Roger
   const made = await (await fetch(`${BASE}/api/studio/beta-invites`, { method: 'POST', headers: { ...staff, ...json }, body: JSON.stringify({ label: 'client 2' }) })).json() as { token: string };
   const say = async (text: string) => (await fetch(`${BASE}/api/v2/inbound`, { method: 'POST', headers: json, body: JSON.stringify({ from: 'imsg-client2', text, invite: made.token }) })).json() as Promise<{ replies: { text: string }[] }>;
   jobOutcome = { status: 'running' };
-  await say('BlueLine Plumbing Denver'); await say('1'); await say('yes');
+  await say('BlueLine Plumbing Denver'); await say('yes');
   const c = await (await fetch(`${BASE}/api/v2/conversations/imsg-client2`, { headers: { 'x-roger-invite': made.token } })).json() as { runId: string };
   jobOutcome = { status: 'done', businessKey: 'place-someone-else' };
   await R.advanceV2Research({ runId: c.runId });
@@ -96,7 +101,7 @@ test("an invite's business limit stops a new preview with a plain message", asyn
   const { studioDocs } = await import('../src/store.js');
   await studioDocs.put('beta-invites', made.id, inv);
   const say = async (text: string) => (await fetch(`${BASE}/api/v2/inbound`, { method: 'POST', headers: json, body: JSON.stringify({ from: 'imsg-client3', text, invite: made.token }) })).json() as Promise<{ replies: { text: string }[] }>;
-  await say('BlueLine Plumbing Denver'); await say('1');
+  await say('BlueLine Plumbing Denver');
   assert.match((await say('yes')).replies[0].text, /reached its limit/);
 });
 
