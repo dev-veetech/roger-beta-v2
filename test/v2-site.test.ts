@@ -99,3 +99,20 @@ test("an invite's business limit stops a new preview with a plain message", asyn
   await say('BlueLine Plumbing Denver'); await say('1');
   assert.match((await say('yes')).replies[0].text, /reached its limit/);
 });
+
+test('the built-in client link (ROGER_CLIENT_INVITE) opens the V2 simulator without the staff page, with the usual limits, and can be revoked', async () => {
+  const token = 'clientLinkToken_0123456789abcdef';
+  process.env.ROGER_CLIENT_INVITE = token;
+  const say = async (from: string, text: string, invite = token) => fetch(`${BASE}/api/v2/inbound`, { method: 'POST', headers: json, body: JSON.stringify({ from, text, invite }) });
+  const r = await say('imsg-builtin1', 'Hi Roger');
+  assert.equal(r.status, 200);
+  assert.match(((await r.json()) as { replies: { text: string }[] }).replies[0].text, /I'm Roger/);
+  assert.equal((await say('imsg-builtin2', 'Hi', 'clientLinkToken_wrong_0123456789')).status, 401, 'a wrong key is refused');
+  const { listInvites, revokeInvite } = await import('../src/beta.js');
+  const inv = (await listInvites()).find((i) => i.label === 'client link')!;
+  const { config } = await import('../src/config.js');
+  assert.deepEqual([inv.froms, inv.limits.businesses, inv.limits.spendUsd], [['imsg-builtin1'], config.beta.inviteBusinesses, config.beta.inviteSpendUsd], 'the usual invite limits');
+  await revokeInvite(inv.id);
+  assert.equal((await say('imsg-builtin3', 'Hi')).status, 401, 'a revoked built-in link stays closed');
+  delete process.env.ROGER_CLIENT_INVITE;
+});

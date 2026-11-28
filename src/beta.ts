@@ -45,7 +45,14 @@ export async function createInvite(label: string, limits: Partial<BetaInvite['li
 export async function inviteForToken(token: string | undefined): Promise<BetaInvite | undefined> {
   if (!token || !/^[A-Za-z0-9_-]{20,64}$/.test(token)) return undefined;
   const h = sha(token);
-  const inv = await studioDocs.get<BetaInvite>('beta-invites', docId(h));
+  let inv = await studioDocs.get<BetaInvite>('beta-invites', docId(h));
+  // a built-in client invite (ROGER_CLIENT_INVITE: a fixed link to send without the staff page): its record is made the
+  // first time it is used, with the usual limits; revoking it on the staff page closes it like any other invite
+  const builtIn = process.env.ROGER_CLIENT_INVITE ?? '';
+  if (!inv && builtIn.length >= 20 && timingSafeEqual(Buffer.from(sha(builtIn)), Buffer.from(h))) {
+    inv = { id: docId(h), tokenHash: h, label: 'client link', createdAt: now(), froms: [], charges: [], limits: { spendUsd: config.beta.inviteSpendUsd, businesses: config.beta.inviteBusinesses, versionsPerBusiness: config.beta.versionsPerBusiness } };
+    await studioDocs.put('beta-invites', inv.id, inv);
+  }
   if (!inv || inv.revokedAt || !timingSafeEqual(Buffer.from(inv.tokenHash), Buffer.from(h))) return undefined;
   return inv;
 }
