@@ -75,14 +75,46 @@ export async function sbCreateDoc(col: string, id: string, doc: string): Promise
   }
 }
 
+/**
+ * A collection's documents, read cheaply (Supabase's free plan meters every byte sent out, and the worker lists its
+ * queues every few seconds). Each process keeps the documents it has read. A list first asks only how many documents
+ * the collection has and when the latest one changed (a few hundred bytes); if neither moved, the copy held here is
+ * returned. Otherwise only ids and change times are read, and just the documents that changed are downloaded.
+ */
+const listCache = new Map<string, { marker: string; checkedAt: number; docs: Map<string, { at: string; doc: string }>; order: string[] }>();
+/** the per-document change times are read again at least this often, whatever the quick check says (a write stamped
+ *  just before the newest one cannot hide for longer) */
+const RECHECK_MS = 120_000;
+const colQ = (col: string) => `collection=eq.${encodeURIComponent(col)}`;
+async function listMarker(col: string): Promise<string> {
+  const r = await call(`/rest/v1/${TABLE}?${colQ(col)}&select=updated_at&order=updated_at.desc&limit=1`, { headers: { prefer: 'count=exact' } });
+  const rows = (await r.json()) as { updated_at: string }[];
+  return `${r.headers.get('content-range')?.split('/')[1] ?? '?'}|${rows[0]?.updated_at ?? ''}`;
+}
 export async function sbListDocs(col: string): Promise<string[]> {
-  const out: string[] = [];
+  const marker = await listMarker(col);
+  const held = listCache.get(col);
+  if (held && held.marker === marker && Date.now() - held.checkedAt < RECHECK_MS) return held.order.map((id) => held.docs.get(id)!.doc);
+  // what is there now (ids and change times only)
+  const meta: { id: string; updated_at: string }[] = [];
   for (let from = 0; ; from += 1000) {
-    const r = await call(`/rest/v1/${TABLE}?collection=eq.${encodeURIComponent(col)}&select=data&order=id`, { headers: { range: `${from}-${from + 999}` } });
-    const rows = (await r.json()) as { data: unknown }[];
-    out.push(...rows.map((x) => JSON.stringify(x.data)));
-    if (rows.length < 1000) return out;
+    const r = await call(`/rest/v1/${TABLE}?${colQ(col)}&select=id,updated_at&order=id`, { headers: { range: `${from}-${from + 999}` } });
+    const rows = (await r.json()) as { id: string; updated_at: string }[];
+    meta.push(...rows);
+    if (rows.length < 1000) break;
   }
+  const docs = new Map<string, { at: string; doc: string }>();
+  const changed: string[] = [];
+  for (const m of meta) { const h = held?.docs.get(m.id); if (h && h.at === m.updated_at) docs.set(m.id, h); else changed.push(m.id); }
+  // only the documents that changed are downloaded (in small batches: ids go in the query string)
+  for (let i = 0; i < changed.length; i += 40) {
+    const ids = changed.slice(i, i + 40).map((id) => `"${id.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`).join(',');
+    const r = await call(`/rest/v1/${TABLE}?${colQ(col)}&id=in.(${encodeURIComponent(ids)})&select=id,updated_at,data`);
+    for (const row of (await r.json()) as { id: string; updated_at: string; data: unknown }[]) docs.set(row.id, { at: row.updated_at, doc: JSON.stringify(row.data) });
+  }
+  const order = meta.map((m) => m.id).filter((id) => docs.has(id));
+  listCache.set(col, { marker, checkedAt: Date.now(), docs, order });
+  return order.map((id) => docs.get(id)!.doc);
 }
 
 export async function sbDelDoc(col: string, id: string): Promise<void> {

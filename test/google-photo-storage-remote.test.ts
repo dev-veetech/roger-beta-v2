@@ -20,7 +20,11 @@ globalThis.fetch = async (input: any, init?: RequestInit) => {
   if (url.pathname === '/rest/v1/roger_docs') {
     if (method === 'POST') { docs.set(body.collection, body.data); return Response.json({}); }
     const col = url.searchParams.get('collection')?.slice(3)!;
-    return Response.json(docs.has(col) ? [{ data: docs.get(col) }] : []);
+    // a list asks first for the count and latest change, then ids and change times, then the changed documents
+    const select = url.searchParams.get('select');
+    if (select === 'updated_at') return Response.json(docs.has(col) ? [{ updated_at: 't1' }] : [], { headers: { 'content-range': `0-0/${docs.has(col) ? 1 : 0}` } });
+    if (select === 'id,updated_at') return Response.json(docs.has(col) ? [{ id: 'only', updated_at: 't1' }] : []);
+    return Response.json(docs.has(col) ? [{ id: 'only', updated_at: 't1', data: docs.get(col) }] : []);
   }
   if (url.pathname === '/storage/v1/bucket') return Response.json({});
   if (url.pathname === '/storage/v1/object/list/roger') {

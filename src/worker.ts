@@ -44,6 +44,8 @@ const rs = await recoverInterruptedSplashJobs(owner).catch((e) => { log('splash 
 if (rs.rechecked.length + rs.restarted.length + rs.failed.length) log(`splash recovered: ${JSON.stringify(rs)}`);
 
 let n = 0;
+// a quick pace while there is work (or was a moment ago), a slower one when idle: every check reads the storage
+let lastWork = Date.now();
 while (!stopping) {
   lastTick = Date.now();
   try {
@@ -51,7 +53,7 @@ while (!stopping) {
     if (v2) await v2.flushStaffNotices().catch((e) => log('V2 staff notices failed', (e as Error).message));
     // a business researched live: its first design starts once the research is saved
     if (v2) await (await import('./v2/research.js')).advanceV2Research().catch((e) => log('V2 research advance failed', (e as Error).message));
-    if (started.length) log(`started ${started.join(', ')}`);
+    if (started.length) { lastWork = Date.now(); log(`started ${started.join(', ')}`); }
     if (n % 3 === 0) {
       const moved = await advanceAllCustom();
       if (moved) log(`advanced ${moved} conversation(s)`);
@@ -61,7 +63,8 @@ while (!stopping) {
     }
   } catch (e) { log('tick failed', (e as Error).message); }
   n++;
-  await new Promise((res) => setTimeout(res, 5000));
+  if (busy() > 0) lastWork = Date.now();
+  await new Promise((res) => setTimeout(res, Date.now() - lastWork < 120_000 ? 5000 : 15_000));
 }
 // drain: the generations under way finish (bounded by the grace period Vercel gives after SIGTERM)
 while (busy() > 0) { lastTick = Date.now(); await new Promise((res) => setTimeout(res, 2000)); }
