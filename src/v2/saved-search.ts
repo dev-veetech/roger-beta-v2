@@ -45,11 +45,20 @@ function wordMatch(q: string, w: string): number {
   return 0;
 }
 
-/** 0..1: how much of a business's name the owner's text covers, word by word (exact, plural, or one typo away) */
+/** words that say what a business does, not which one it is: sharing only these is no match ("Copperleaf Plumbing" is
+ *  not "BlueLine Plumbing") */
+const TRADE = new Set(['plumbing', 'plumber', 'plumbers', 'roofing', 'roofer', 'roofers', 'salon', 'saloon', 'spa', 'barber', 'barbers', 'barbershop', 'bakery', 'bakeries', 'bakeshop', 'cafe', 'coffee',
+  'restaurant', 'grill', 'kitchen', 'pizza', 'bar', 'repair', 'repairs', 'construction', 'electric', 'electrical', 'electrician', 'heating', 'air', 'hvac', 'cooling', 'cleaning', 'auto', 'dental',
+  'dentist', 'clinic', 'fitness', 'gym', 'club', 'studio', 'hair', 'nails', 'beauty', 'market', 'center', 'centre', 'group', 'solutions', 'restoration', 'landscaping', 'lawn', 'pest', 'law',
+  'insurance', 'realty', 'chiropractic', 'drain', 'natural', 'all', 'and', 'co']);
+/** 0..1: how much of a business's name the owner's text covers, word by word (exact, plural, or one typo away); 0 when
+ *  only trade words match */
 export function nameMatch(name: string, text: string): number {
   const n = words(name), q = words(text);
   if (!n.length || !q.length) return 0;
-  return n.reduce((sum, w) => sum + Math.max(0, ...q.map((x) => wordMatch(x, w))), 0) / n.length;
+  const scores = n.map((w) => Math.max(0, ...q.map((x) => wordMatch(x, w))));
+  if (!n.some((w, i) => scores[i] > 0 && !TRADE.has(w))) return 0;
+  return scores.reduce((a, b) => a + b, 0) / n.length;
 }
 
 /** searchCandidates over saved research: candidates whose name words match the query's (exactly, as a plural, or one typo

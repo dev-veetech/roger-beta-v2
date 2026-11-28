@@ -35,9 +35,9 @@ export async function updateRun(id: string, fn: (r: V2Run) => void | Promise<voi
     return r;
   });
 }
-export async function newRun(from: string): Promise<V2Run> {
+export async function newRun(from: string, inviteId?: string): Promise<V2Run> {
   const at = now();
-  const r: V2Run = { id: `v2_${randomBytes(8).toString('hex')}`, from, createdAt: at, updatedAt: at, stage: 'start', ownerFacts: {}, versions: [], costs: { aiUsd: 0, imageUsd: 0, googleCalls: 0 } };
+  const r: V2Run = { id: `v2_${randomBytes(8).toString('hex')}`, from, createdAt: at, updatedAt: at, stage: 'start', ownerFacts: {}, versions: [], costs: { aiUsd: 0, imageUsd: 0, googleCalls: 0 }, ...(inviteId ? { inviteId } : {}) };
   await studioDocs.put('v2-runs', r.id, r);
   return r;
 }

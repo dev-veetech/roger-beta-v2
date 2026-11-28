@@ -5,6 +5,14 @@
  * compliant display path. No Higgsfield call.
  */
 export const v2Enabled = () => process.env.ROGER_V2 === '1';
+/** a deployment that serves V2 only (ROGER_V2_SITE=1, with ROGER_V2=1): the V2 simulator, the customer's private links,
+ *  the staff invites page and the health check; everything else is closed, and staff pages need the staff password */
+export const v2Site = () => v2Enabled() && process.env.ROGER_V2_SITE === '1';
+/** a business Roger has not researched yet is found on Google and researched live (ROGER_V2_LIVE=1); otherwise V2 covers
+ *  saved research only */
+export const v2Live = () => process.env.ROGER_V2_LIVE === '1';
+/** the V2 site's paths (everything else answers 404 there) */
+export const V2_SITE_PATHS = /^\/$|^\/app\/?$|^\/app\/(index\.html|imessage-reviews\.(html|js|css)|version\.js)$|^\/imessage\/(index\.html|imessage\.(js|css))?$|^\/api\/v2\/|^\/v2\/(p|img)\/|^\/api\/health$|^\/api\/version$|^\/api\/staff\/me$|^\/api\/studio\/beta-invites(\/|$)|^\/robots\.txt$|^\/favicon/;
 /** where the simulated conversation's private links and the page's images point (no real message is ever sent) */
 export const v2Origin = () => (process.env.ROGER_PUBLIC_ORIGIN || process.env.PUBLIC_BASE_URL || `http://localhost:${process.env.PORT || 4000}`).replace(/\/$/, '');
 /** a run's private preview path: /v2/p/<32 hex> */

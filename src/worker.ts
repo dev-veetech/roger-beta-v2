@@ -49,6 +49,8 @@ while (!stopping) {
   try {
     const started = [...await runQueuedFrontendJobs(owner), ...await runQueuedSplashJobs(owner), ...(v2 ? await v2.runQueuedV2Builds(owner) : [])];
     if (v2) await v2.flushStaffNotices().catch((e) => log('V2 staff notices failed', (e as Error).message));
+    // a business researched live: its first design starts once the research is saved
+    if (v2) await (await import('./v2/research.js')).advanceV2Research().catch((e) => log('V2 research advance failed', (e as Error).message));
     if (started.length) log(`started ${started.join(', ')}`);
     if (n % 3 === 0) {
       const moved = await advanceAllCustom();

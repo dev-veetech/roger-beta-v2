@@ -1,0 +1,101 @@
+// The V2 site (ROGER_V2=1, ROGER_V2_SITE=1, ROGER_V2_LIVE=1): only V2 is served; a client uses a private invite link
+// (no staff password); a business Roger has not researched is found on Google, confirmed, researched, then designed;
+// invite limits apply. Mock Google listings, no Claude or website call (the research job is a stand-in).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'roger-v2-site-'));
+Object.assign(process.env, { MOCK: '1', CLAUDE_CLI: '0', ANTHROPIC_API_KEY: '', GOOGLE_MAPS_API_KEY: '', DATA_DIR: path.join(tmp, 'data'), OUT_DIR: path.join(tmp, 'out'), ROGER_NO_LISTEN: '1',
+  ROGER_V2: '1', ROGER_V2_SITE: '1', ROGER_V2_LIVE: '1', STUDIO_PASSWORD: 'pw', ROGER_PUBLIC_ORIGIN: 'https://v2.example' });
+delete process.env.ROGER_BETA; delete process.env.ROGER_WORKER;
+
+const { default: app } = await import('../src/server.js');
+const R = await import('../src/v2/research.js');
+const D = await import('../src/v2/design.js');
+const { getRun } = await import('../src/v2/builds.js');
+const { getInvite } = await import('../src/beta.js');
+D.setV2Transport(null); // no design call in this test: a build that starts fails plainly
+const server = app.listen(0);
+const BASE = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+test.after(() => server.close());
+const staff = { authorization: `Basic ${Buffer.from('roger:pw').toString('base64')}` };
+const json = { 'content-type': 'application/json' };
+
+// the research job: a stand-in whose outcome each test sets
+let jobOutcome: { status: string; businessKey?: string; error?: string } = { status: 'running' };
+Object.assign(R.v2ResearchDeps, {
+  startStudioJob: async () => ({ id: 'sj_test' }),
+  getStudioJob: async () => ({ id: 'sj_test', ...jobOutcome }),
+  resumeIfStale: async (j: unknown) => j,
+});
+
+test('the V2 site serves V2 only, and its staff pages need the staff password', async () => {
+  assert.equal((await fetch(`${BASE}/api/studio/jobs`, { headers: staff })).status, 404, 'the old Studio is not part of the V2 site');
+  assert.equal((await fetch(`${BASE}/api/imessage/inbound`, { method: 'POST', headers: { ...staff, ...json }, body: '{}' })).status, 404);
+  const root = await fetch(`${BASE}/`, { redirect: 'manual', headers: staff });
+  assert.equal(root.headers.get('location'), '/app/imessage-reviews.html');
+  assert.equal((await fetch(`${BASE}/api/v2/inbound`, { method: 'POST', headers: json, body: '{"from":"imsg-anon1","text":"hi"}' })).status, 401, 'no invite, no password: refused');
+  assert.equal((await fetch(`${BASE}/api/studio/beta-invites`)).status, 401);
+  assert.equal((await fetch(`${BASE}/api/health`)).status, 200);
+  assert.equal((await fetch(`${BASE}/imessage/`)).status, 200);
+});
+
+test('a client with a private invite link: finds a business Roger has not researched on Google, confirms it, Roger researches it and then designs (within the invite limits)', async () => {
+  const made = await (await fetch(`${BASE}/api/studio/beta-invites`, { method: 'POST', headers: { ...staff, ...json }, body: JSON.stringify({ label: 'client' }) })).json() as { id: string; url: string; token: string };
+  assert.match(made.url, /^https:\/\/v2\.example\/imessage\/\?intake=v2&invite=/);
+  const say = async (from: string, text: string, invite = made.token) => (await fetch(`${BASE}/api/v2/inbound`, { method: 'POST', headers: json, body: JSON.stringify({ from, text, invite }) })).json() as Promise<{ replies: { text: string }[] }>;
+  const from = 'imsg-client1';
+  await say(from, 'Hi Roger');
+  // other plumbers share only the trade word: just this business is offered
+  const found = await say(from, 'BlueLine Plumbing Denver');
+  assert.match(found.replies[0].text, /one that might be it[\s\S]*1\. BlueLine Plumbing & Drain/);
+  assert.doesNotMatch(found.replies[0].text, /Copperleaf|Hearthstone/);
+  assert.match((await say(from, '1')).replies[0].text, /Is this your business\?\nBlueLine Plumbing/);
+  const yes = await say(from, "Yes, that's us");
+  assert.match(yes.replies[0].text, /looking up your business first/);
+  // the conversation is the invite's, and readable with the invite (not by another invite or without one)
+  const read = await fetch(`${BASE}/api/v2/conversations/${from}`, { headers: { 'x-roger-invite': made.token } });
+  assert.equal(read.status, 200);
+  const runId = ((await read.json()) as { runId: string }).runId;
+  assert.equal((await fetch(`${BASE}/api/v2/conversations/${from}`)).status, 401);
+  let run = (await getRun(runId))!;
+  assert.deepEqual([run.stage, run.inviteId, run.research?.jobId], ['researching', made.id, 'sj_test']);
+  assert.deepEqual((await getInvite(made.id))!.charges.map((c) => c.kind), ['research'], 'the business counts against the invite');
+  assert.match((await say(from, 'how is it going?')).replies[0].text, /Still looking up your business/);
+  // the research finishes: the first design is queued (its build fails here: no design call in tests)
+  jobOutcome = { status: 'done', businessKey: run.candidate!.businessKey };
+  await R.advanceV2Research({ runId });
+  run = (await getRun(runId))!;
+  assert.ok(run.research?.finishedAt);
+  assert.equal(run.versions[0]?.trigger, 'research finished');
+  assert.deepEqual((await getInvite(made.id))!.charges.map((c) => c.kind), ['research', 'version']);
+});
+
+test('research that fails or finds another listing is held for a person at Roger, and the client is told plainly', async () => {
+  const made = await (await fetch(`${BASE}/api/studio/beta-invites`, { method: 'POST', headers: { ...staff, ...json }, body: JSON.stringify({ label: 'client 2' }) })).json() as { token: string };
+  const say = async (text: string) => (await fetch(`${BASE}/api/v2/inbound`, { method: 'POST', headers: json, body: JSON.stringify({ from: 'imsg-client2', text, invite: made.token }) })).json() as Promise<{ replies: { text: string }[] }>;
+  jobOutcome = { status: 'running' };
+  await say('BlueLine Plumbing Denver'); await say('1'); await say('yes');
+  const c = await (await fetch(`${BASE}/api/v2/conversations/imsg-client2`, { headers: { 'x-roger-invite': made.token } })).json() as { runId: string };
+  jobOutcome = { status: 'done', businessKey: 'place-someone-else' };
+  await R.advanceV2Research({ runId: c.runId });
+  const run = (await getRun(c.runId))!;
+  assert.equal(run.stage, 'held');
+  assert.match(run.research!.failed!, /not the confirmed listing/);
+  const msgs = await (await fetch(`${BASE}/api/v2/conversations/imsg-client2`, { headers: { 'x-roger-invite': made.token } })).json() as { messages: { text?: string }[] };
+  assert.match(msgs.messages.at(-1)!.text!, /couldn't finish looking up your business/);
+});
+
+test("an invite's business limit stops a new preview with a plain message", async () => {
+  const made = await (await fetch(`${BASE}/api/studio/beta-invites`, { method: 'POST', headers: { ...staff, ...json }, body: JSON.stringify({ label: 'client 3' }) })).json() as { id: string; token: string };
+  const inv = (await getInvite(made.id))!;
+  inv.limits.businesses = 0;
+  const { studioDocs } = await import('../src/store.js');
+  await studioDocs.put('beta-invites', made.id, inv);
+  const say = async (text: string) => (await fetch(`${BASE}/api/v2/inbound`, { method: 'POST', headers: json, body: JSON.stringify({ from: 'imsg-client3', text, invite: made.token }) })).json() as Promise<{ replies: { text: string }[] }>;
+  await say('BlueLine Plumbing Denver'); await say('1');
+  assert.match((await say('yes')).replies[0].text, /reached its limit/);
+});

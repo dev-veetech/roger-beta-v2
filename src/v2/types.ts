@@ -92,7 +92,7 @@ export interface V2Version {
   html?: string; check?: V2Check; ms?: number;
   sharedAt?: string; approvedBy?: string; approvedAt?: string;
 }
-export type RunStage = 'start' | 'choose' | 'confirm' | 'building' | 'asking' | 'review' | 'held';
+export type RunStage = 'start' | 'choose' | 'confirm' | 'researching' | 'building' | 'asking' | 'review' | 'held';
 export interface V2Candidate { placeId: string; businessKey: string; name: string; address?: string }
 export interface V2Run {
   id: string; from: string; createdAt: string; updatedAt: string; stage: RunStage;
@@ -106,6 +106,10 @@ export interface V2Run {
   tokenHash?: string;
   /** staff changes waiting to be told to the customer in one text (after the last of a quick series) */
   staffNotice?: { dueAt: string; n: number };
+  /** the private invite this conversation belongs to (its limits: businesses, designs per business, AI spend) */
+  inviteId?: string;
+  /** live research of a business Roger had not researched (Google listing and website): the studio job, and its outcome */
+  research?: { jobId: string; startedAt: string; finishedAt?: string; costUsd?: number; failed?: string };
   /** what V2 spent on this run: Claude (actual, from the usage records), images (none: no Higgsfield) */
   costs: { aiUsd: number; imageUsd: number; googleCalls: number };
 }

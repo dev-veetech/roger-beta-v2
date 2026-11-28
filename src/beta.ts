@@ -38,7 +38,9 @@ export async function createInvite(label: string, limits: Partial<BetaInvite['li
   const tokenHash = sha(token);
   const invite: BetaInvite = { id: docId(tokenHash), tokenHash, label: label.slice(0, 80) || 'tester', createdAt: now(), froms: [], charges: [], limits: { spendUsd: limits.spendUsd ?? config.beta.inviteSpendUsd, businesses: limits.businesses ?? config.beta.inviteBusinesses, versionsPerBusiness: limits.versionsPerBusiness ?? config.beta.versionsPerBusiness } };
   await studioDocs.put('beta-invites', invite.id, invite);
-  return { invite, token, url: config.publicOrigin ? `${config.publicOrigin}/imessage/?intake=custom&invite=${token}` : undefined };
+  // on the V2 site an invite opens the V2 simulator
+  const intake = process.env.ROGER_V2 === '1' && process.env.ROGER_V2_SITE === '1' ? 'v2' : 'custom';
+  return { invite, token, url: config.publicOrigin ? `${config.publicOrigin}/imessage/?intake=${intake}&invite=${token}` : undefined };
 }
 export async function inviteForToken(token: string | undefined): Promise<BetaInvite | undefined> {
   if (!token || !/^[A-Za-z0-9_-]{20,64}$/.test(token)) return undefined;
@@ -70,7 +72,7 @@ export function isStaff(req: Request): boolean {
     const given = scheme === 'Basic' && b64 ? Buffer.from(b64, 'base64').toString('utf8') : '';
     return !!given && timingSafeEqual(createHash('sha256').update(given).digest(), createHash('sha256').update(`${config.studioUser}:${config.studioPassword}`).digest());
   }
-  if (config.beta.enabled) return false; // fail closed: the beta needs a staff password
+  if (config.beta.enabled || (process.env.ROGER_V2 === '1' && process.env.ROGER_V2_SITE === '1')) return false; // fail closed: the beta and the V2 site need a staff password
   const ip = req.socket.remoteAddress ?? '';
   return /^(::1|127\.|::ffff:127\.)/.test(ip);
 }

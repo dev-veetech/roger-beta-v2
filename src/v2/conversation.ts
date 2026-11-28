@@ -9,6 +9,8 @@ import { nameMatch, savedBusinessSearch } from './saved-search.js';
 import { ownerFact } from './brief.js';
 import { getRun, launchBuild, newRun, queueVersion, updateConversation, updateRun } from './builds.js';
 import type { V2Candidate, V2Message, V2Run } from './types.js';
+import { v2Live } from './config.js';
+import { chargeInvite, hasResearch, inviteProblem, limitText, startResearch } from './research.js';
 
 const now = () => new Date().toISOString();
 const out = (text: string, quickReplies?: string[]): V2Message => ({ dir: 'out', text, at: now(), ...(quickReplies ? { quickReplies } : {}) });
@@ -42,7 +44,13 @@ async function step(run: V2Run, text: string, at: string): Promise<{ replies: V2
         if (pick) { await updateRun(run.id, (r) => { r.candidate = pick; r.stage = 'confirm'; delete r.choices; }); return { replies: [out(confirmText(pick), ["Yes, that's us", "No, that's not it"])] }; }
       }
       if (GREETING.test(text)) return { replies: [out(`Hi! I'm Roger. I can put together a preview of a website for your business. ${ASK_NAME}`)] };
-      const res = await resolveBusiness({ text }, { search: savedBusinessSearch });
+      let res = await resolveBusiness({ text }, { search: savedBusinessSearch });
+      // a business Roger has not researched: found on Google (when live research is on), confirmed, then researched
+      if (v2Live() && res.status !== 'confirmed' && !res.candidates.some((c) => nameSimilarity(c.name, parseBusinessInput({ text }).name ?? text) >= 0.6 || nameMatch(c.name, text) >= 0.5)) {
+        const live = await resolveBusiness({ text }).catch(() => undefined);
+        if (live?.status === 'need-name') return { replies: [out(`That looks like an address. ${ASK_NAME}`)] };
+        if (live) res = live;
+      }
       if (res.status === 'confirmed') {
         const c = candidateOf(res.candidate);
         await updateRun(run.id, (r) => { r.candidate = c; r.stage = 'confirm'; delete r.choices; });
@@ -57,12 +65,27 @@ async function step(run: V2Run, text: string, at: string): Promise<{ replies: V2
         await updateRun(run.id, (r) => { r.choices = choices; r.stage = 'choose'; });
         return { replies: [out(`I found ${choices.length === 1 ? 'one that might be it' : 'a few'}. Which one is yours?\n${choices.map((c, i) => `${i + 1}. ${c.name}${c.address ? `, ${c.address}` : ''}`).join('\n')}`, choices.map((_, i) => String(i + 1)))] };
       }
-      return { replies: [out(`I couldn't find that one among the businesses Roger has already researched (this test only covers those). ${ASK_NAME}`)] };
+      return { replies: [out(v2Live()
+        ? `I couldn't find that business on Google. Could you send its name exactly as it shows on Google Maps, with the town?`
+        : `I couldn't find that one among the businesses Roger has already researched (this test only covers those). ${ASK_NAME}`)] };
     }
     case 'confirm': {
       if (YES.test(text)) {
+        // an invite's limits: businesses, one preview at a time, its AI spend and the day's
+        const problem = await inviteProblem(run, 'research');
+        if (problem) return { replies: [out(limitText(problem))] };
+        await chargeInvite(run, 'research');
+        if (!(await hasResearch(run.candidate!.businessKey))) {
+          if (!v2Live()) return { replies: [out("I don't have research for that business yet. A person at Roger will pick it up.")] };
+          await updateRun(run.id, (r) => { r.confirmedAt = at; });
+          await startResearch(run);
+          return { replies: [out("Great. I'm looking up your business first (its Google listing and website), then I'll design your preview. This takes a few minutes; the link will be here.")] };
+        }
+        const vp = await inviteProblem(run, 'version', 1);
+        if (vp) return { replies: [out(limitText(vp))] };
         let n = 0;
         await updateRun(run.id, (r) => { r.confirmedAt = at; r.stage = 'building'; n = queueVersion(r, 'customer confirmed the business').n; });
+        await chargeInvite(run, 'version', n);
         return { replies: [out("Great. I'm making a first preview from what I already know about the business. The link will be here in a moment.")], build: n };
       }
       if (NO.test(text)) { await updateRun(run.id, (r) => { r.stage = 'start'; delete r.candidate; }); return { replies: [out(`No problem. ${ASK_NAME}`)] }; }
@@ -73,10 +96,14 @@ async function step(run: V2Run, text: string, at: string): Promise<{ replies: V2
       if (SKIP.test(text)) { await updateRun(run.id, (r) => { r.stage = 'review'; r.asked!.answeredAt = at; }); return { replies: [out('No problem. Your preview stays as it is; reply here any time with changes.')] }; }
       const value = readAnswer(field, text);
       if (!value) return { replies: [out(`Sorry, I didn't catch that. ${run.asked!.question}`, ['Skip for now'])] };
+      const vp = await inviteProblem(run, 'version', run.versions.length + 1);
+      if (vp) { await updateRun(run.id, (r) => { r.ownerFacts[field] = ownerFact(field, value, at); r.asked!.answeredAt = at; r.stage = 'review'; }); return { replies: [out(`Thanks, noted. ${limitText(vp)}`)] }; }
       let n = 0;
       await updateRun(run.id, (r) => { r.ownerFacts[field] = ownerFact(field, value, at); r.asked!.answeredAt = at; r.stage = 'building'; n = queueVersion(r, `customer answered ${field}`).n; });
+      await chargeInvite(run, 'version', n);
       return { replies: [out('Thanks! Updating your preview now.')], build: n };
     }
+    case 'researching': return { replies: [out("Still looking up your business. I'll design your preview next and text the link here.")] };
     case 'building': return { replies: [out("Still working on your preview. I'll text the link here.")] };
     case 'held': return { replies: [out("A person at Roger is checking your preview before you see it. I'll text you here.")] };
     default: return { replies: [out('Your preview is at the same private link. Reply here with anything you would like changed, and a person at Roger will pick it up.')] };
@@ -84,18 +111,18 @@ async function step(run: V2Run, text: string, at: string): Promise<{ replies: V2
 }
 
 /** one text from the customer: saved, answered, and (when a preview is due) a build started */
-export async function handleV2Text(from: string, text: string): Promise<{ replies: V2Message[]; messageCount: number; pending: boolean }> {
+export async function handleV2Text(from: string, text: string, opts: { inviteId?: string } = {}): Promise<{ replies: V2Message[]; messageCount: number; pending: boolean }> {
   const at = now();
   let build: { runId: string; n: number } | undefined, replies: V2Message[] = [];
   const convo = await updateConversation(from, async (c) => {
     c.messages.push({ dir: 'in', text: text.slice(0, 2000), at });
     let run = c.runId ? await getRun(c.runId) : undefined;
-    if (!run) { run = await newRun(from); c.runId = run.id; }
+    if (!run) { run = await newRun(from, opts.inviteId); c.runId = run.id; }
     const s = await step(run, text.slice(0, 2000), at);
     replies = s.replies;
     if (s.build) build = { runId: run.id, n: s.build };
     c.messages.push(...replies);
-    c.pending = !!build;
+    c.pending = !!build || run.stage === 'researching' || (await getRun(run.id))?.stage === 'researching';
   });
   if (build) void launchBuild(build.runId, build.n);
   return { replies, messageCount: convo.messages.length, pending: !!build };

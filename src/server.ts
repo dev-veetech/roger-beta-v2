@@ -37,7 +37,7 @@ import { shareRoutes } from './studio/concepts/share.js';
 import { fillListingPhotos } from './studio/concepts/listing-photos.js';
 import { fillGoogleContent, googleCoverRoute, googlePhotoRoute } from './sources/google-live.js';
 import { claudeEnabled, claudeKeyStatus, claudeToolMode, claudeVia } from './content/claude.js';
-import { v2Enabled, v2OpenPath } from './v2/config.js';
+import { V2_SITE_PATHS, v2Enabled, v2OpenPath, v2Site } from './v2/config.js';
 import { v2PublicRoutes, v2Routes } from './v2/routes.js';
 
 const app = express();
@@ -62,6 +62,13 @@ if (config.beta.enabled) app.use((req, res, next) => {
   if (req.path === '/api/imessage/inbound' && req.body?.intake !== 'custom') return res.status(404).json({ error: 'Only the custom preview is part of the beta.' });
   next();
 });
+// ── the V2 site (ROGER_V2_SITE=1): only V2 is served (its simulator, the customer's private links, staff invites); the
+// root opens the staff invites page
+if (v2Site()) app.use((req, res, next) => {
+  if (!V2_SITE_PATHS.test(req.path)) return res.status(404).type('text/plain').send('Not part of Roger V2.');
+  if (req.path === '/' || req.path === '/app' || req.path === '/app/' || req.path === '/app/index.html') return res.redirect(302, '/app/imessage-reviews.html');
+  next();
+});
 /** the browser is opening a page (it can ask for the password); otherwise a page's own script is calling (it must not) */
 const opensPage = (req: Request) => req.headers['sec-fetch-mode'] === 'navigate' || (!req.path.startsWith('/api/') && !req.headers['sec-fetch-mode']) || /text\/html/.test(String(req.headers.accept ?? '')) && req.headers['sec-fetch-mode'] !== 'cors' && req.headers['sec-fetch-mode'] !== 'same-origin';
 const wrap = (fn: (req: Request, res: Response) => Promise<unknown>) => (req: Request, res: Response, next: NextFunction) => fn(req, res).catch(next);
@@ -82,7 +89,10 @@ app.use((req, res, next) => {
     if (req.method === 'POST' && req.path === '/api/imessage/inbound' && req.body?.intake === 'custom' && typeof req.body?.invite === 'string') {
       const inv = await inviteForToken(req.body.invite);
       if (inv) res.locals.invite = inv;
-    } else if (req.method === 'GET' && /^\/api\/conversations\/[^/]+$/.test(req.path)) {
+    } else if (v2Enabled() && req.method === 'POST' && req.path === '/api/v2/inbound' && typeof req.body?.invite === 'string') {
+      const inv = await inviteForToken(req.body.invite);
+      if (inv) res.locals.invite = inv;
+    } else if (req.method === 'GET' && (/^\/api\/conversations\/[^/]+$/.test(req.path) || (v2Enabled() && /^\/api\/v2\/conversations\/[^/]+$/.test(req.path)))) {
       const inv = await inviteForToken(String(req.headers['x-roger-invite'] || ''));
       if (inv && inv.froms.includes(decodeURIComponent(req.path.split('/').pop()!))) res.locals.invite = inv;
     }
@@ -91,7 +101,7 @@ app.use((req, res, next) => {
 app.use((req, res, next) => {
   if (OPEN.test(req.path) || isLeadPost(req) || res.locals.invite || v2OpenPath(req.path)) return next();
   // the beta never runs without staff authentication: everything but customers' links and testers' simulator is closed
-  if (!config.studioPassword && config.beta.enabled) return res.status(503).type('text/plain').send('The beta needs STUDIO_PASSWORD: staff pages and APIs are closed until it is set.');
+  if (!config.studioPassword && (config.beta.enabled || v2Site())) return res.status(503).type('text/plain').send('The beta needs STUDIO_PASSWORD: staff pages and APIs are closed until it is set.');
   if (!config.studioPassword) return next();
   const [scheme, b64] = (req.headers.authorization || '').split(' ');
   const given = scheme === 'Basic' && b64 ? Buffer.from(b64, 'base64').toString('utf8') : '';
@@ -99,7 +109,7 @@ app.use((req, res, next) => {
   // a page asks for the password. The simulator's own calls (an invited tester's messages and conversation) get a plain
   // refusal: no browser password box for testers. Every other API call is a staff page's: it gets the challenge too,
   // so the browser sends the staff login it already holds (a login made at /app/… is not sent to /api/… on its own).
-  const testerCall = req.path === '/api/imessage/inbound' || /^\/api\/conversations\/[^/]+$/.test(req.path);
+  const testerCall = req.path === '/api/imessage/inbound' || /^\/api\/conversations\/[^/]+$/.test(req.path) || req.path === '/api/v2/inbound' || /^\/api\/v2\/conversations\/[^/]+$/.test(req.path);
   if (!opensPage(req) && testerCall) return res.status(401).json({ error: 'Staff authentication is required.' });
   if (!opensPage(req)) return res.set('WWW-Authenticate', 'Basic realm="Roger Studio", charset="UTF-8"').status(401).json({ error: 'Staff authentication is required.' });
   res.set('WWW-Authenticate', 'Basic realm="Roger Studio", charset="UTF-8"').status(401).send('Password required');
@@ -463,6 +473,8 @@ app.get('/api/splash/:id/generated/:file', wrap(async (req, res) => {
 if (v2Enabled()) {
   app.use('/api/v2', v2Routes); app.use('/v2', v2PublicRoutes);
   // staff changes are told to the customer in one text once a quick series settles (src/v2/builds.ts)
+  // a business researched live: its first design starts when the research is saved (the worker does this on a host)
+  if (!process.env.VERCEL && !process.env.ROGER_NO_LISTEN) setInterval(() => { void import('./v2/research.js').then((m) => m.advanceV2Research()).catch((e) => console.warn('[v2] research advance failed', e)); }, 15_000).unref();
   if (!process.env.VERCEL && !process.env.ROGER_NO_LISTEN) setInterval(() => { void import('./v2/builds.js').then((m) => m.flushStaffNotices()).catch((e) => console.warn('[v2] staff notices failed', e)); }, 15_000).unref();
 }
 app.use('/api/studio', studioRoutes); // design studio: business briefs (phase 1) and concept sets (phase 2), src/studio

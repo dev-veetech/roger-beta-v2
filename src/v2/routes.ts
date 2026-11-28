@@ -7,7 +7,8 @@
  * passes its checks is delivered too) → staff-approved (a person approved that exact version) → published (not here).
  */
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { isStaff } from '../beta.js';
+import { bindConversation, inviteOfConversation, isStaff, type BetaInvite } from '../beta.js';
+import { advanceV2Research } from './research.js';
 import { handleV2Text } from './conversation.js';
 import { buildVersion, customerVersion, flushStaffNotices, getRun, getV2Conversation, runForToken, updateRun } from './builds.js';
 import { v2Blocking } from './design-check.js';
@@ -36,16 +37,28 @@ const ribbon = (v: V2Version, who: 'staff' | 'customer') => who === 'staff'
 const RUN_ID = /^v2_[a-f0-9]{16}$/;
 
 export const v2Routes = express.Router();
-v2Routes.use(staffOnly);
+// an invited customer (a private invite link, checked by the server before this router) texts Roger and reads their own
+// conversation; every other V2 route is staff only
+const invited = (res: Response) => res.locals.invite as BetaInvite | undefined;
+v2Routes.use((req, res, next) => {
+  const customerPath = (req.method === 'POST' && req.path === '/inbound') || (req.method === 'GET' && /^\/conversations\/[^/]+$/.test(req.path));
+  if (customerPath && invited(res)) return next();
+  return staffOnly(req, res, next);
+});
 v2Routes.post('/inbound', wrap(async (req, res) => {
   const from = String(req.body?.from || '').slice(0, 80), text = String(req.body?.text || '').trim();
   if (!/^[A-Za-z0-9_.-]{3,80}$/.test(from) || !text) return res.status(400).json({ error: 'Send from (a conversation id) and text.' });
-  res.json(await handleV2Text(from, text));
+  // an invite's conversation is bound to it (its limits apply); one bound to another invite is refused
+  const inv = invited(res);
+  if (inv && !(await bindConversation(inv, from))) return res.status(403).json({ error: 'This conversation belongs to another invite.' });
+  const inviteId = inv?.id ?? (await inviteOfConversation(from))?.id;
+  res.json(await handleV2Text(from, text, { inviteId }));
 }));
 v2Routes.get('/conversations/:from', wrap(async (req, res) => {
-  // a staff notice that is due goes out before the conversation is read (the simulator polls this)
+  // a staff notice that is due goes out, and a finished research starts the design, before the conversation is read
+  // (the simulator polls this)
   const before = await getV2Conversation(String(req.params.from));
-  if (before?.runId) await flushStaffNotices({ runId: before.runId });
+  if (before?.runId) { await advanceV2Research({ runId: before.runId }).catch((e) => console.warn('[v2] research advance failed', e)); await flushStaffNotices({ runId: before.runId }); }
   const c = await getV2Conversation(String(req.params.from));
   if (!c) return res.status(404).json({ error: 'No such conversation.' });
   res.set('cache-control', 'no-store').json(c);

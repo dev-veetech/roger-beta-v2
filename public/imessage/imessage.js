@@ -25,7 +25,8 @@ const V2 = INTAKE === 'v2';
 const INBOUND = V2 ? '/api/v2/inbound' : '/api/imessage/inbound';
 const convoUrl = (f) => `${V2 ? '/api/v2/conversations/' : '/api/conversations/'}${encodeURIComponent(f)}`;
 // an invited beta tester's token (from the invite link; kept for this browser so a reload keeps working)
-const INVITE = (() => { if (!INTAKE || V2) return ''; const q = new URLSearchParams(location.search).get('invite'); try { if (q) localStorage.setItem('roger-imsg-invite', q); return q || localStorage.getItem('roger-imsg-invite') || ''; } catch { return q || ''; } })();
+const INVITE_KEY = V2 ? 'roger-imsg-invite-v2' : 'roger-imsg-invite';
+const INVITE = (() => { if (!INTAKE) return ''; const q = new URLSearchParams(location.search).get('invite'); try { if (q) localStorage.setItem(INVITE_KEY, q); return q || localStorage.getItem(INVITE_KEY) || ''; } catch { return q || ''; } })();
 const CONVO_OPTS = INVITE ? { headers: { 'x-roger-invite': INVITE } } : {};
 const FROM_KEY = INTAKE ? `roger-imsg-from-${INTAKE}` : 'roger-imsg-from';
 const newFrom = () => `imsg-${Math.random().toString(36).slice(2, 8)}`;
