@@ -74,6 +74,8 @@ export interface V2Code {
   idea: string; html: string; css: string; fonts: string[];
   /** asked for since the composition prompt (optional: earlier designs have neither): the h1 as written, and the hero chosen and why */
   headline?: string; composition?: { hero: string; reason: string };
+  /** ideas for AI hero photographs (the design's own, for its hero photo frame); Roger may play some as a slideshow */
+  heroShots?: string[];
 }
 export interface V2Design {
   model: string; via: string; attempts: number; repairs: string[]; costUsd: number; ms: number;
@@ -97,6 +99,8 @@ export interface V2Candidate { placeId: string; businessKey: string; name: strin
 export interface V2Run {
   id: string; from: string; createdAt: string; updatedAt: string; stage: RunStage;
   choices?: V2Candidate[]; candidate?: V2Candidate; confirmedAt?: string;
+  /** the owner question round (src/v2/questions.ts): the questions it holds in order, and what the owner answered or skipped */
+  round?: { queue: string[]; answered: string[]; skipped: string[]; startedAt: string };
   /** the one missing fact asked by text, and what the customer answered */
   asked?: { field: string; question: string; at: string; answeredAt?: string };
   /** facts the customer gave in this conversation (V2 only: never written to the beta's owner inputs) */
@@ -106,6 +110,16 @@ export interface V2Run {
   tokenHash?: string;
   /** staff changes waiting to be told to the customer in one text (after the last of a quick series) */
   staffNotice?: { dueAt: string; n: number };
+  /** an AI-generated hero image (src/v2/hero-image.ts): placed in the hero of the next version; labelled AI-generated */
+  heroImage?: { id: string; prompt: string; model: string; endpoint: string; usd: number; at: string; width: number; height: number; requestId?: string };
+  /** a hero slideshow: its AI-generated images in order (the first is the still image without motion) */
+  heroImages?: { id: string; prompt: string; model: string; endpoint: string; usd: number; at: string; width: number; height: number; requestId?: string }[];
+  /** how this business's hero slideshow moves (chosen at random once, then kept) and how long each image stays */
+  heroShow?: { kind: HeroShowKind; seconds: number };
+  /** the design direction Roger chose for this page (src/v2/directions.ts), kept for every later version */
+  direction?: string;
+  /** what the business's own brand looked like when its direction was chosen (src/v2/brand-look.ts) */
+  brandLook?: { at: string; character: string; fits: string[]; established: boolean; by: string };
   /** the private invite this conversation belongs to (its limits: businesses, designs per business, AI spend) */
   inviteId?: string;
   /** live research of a business Roger had not researched (Google listing and website): the studio job, and its outcome */
@@ -133,3 +147,7 @@ export interface V2LogoImage {
   from: string;
   checkedAt: string;
 }
+
+/** the ways a hero slideshow can move from one image to the next */
+export const HERO_SHOW_KINDS = ['kenburns', 'slide', 'wipe', 'rise', 'zoom'] as const;
+export type HeroShowKind = typeof HERO_SHOW_KINDS[number];

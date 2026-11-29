@@ -66,7 +66,7 @@ if (config.beta.enabled) app.use((req, res, next) => {
 // root opens the staff invites page
 if (v2Site()) app.use((req, res, next) => {
   if (!V2_SITE_PATHS.test(req.path)) return res.status(404).type('text/plain').send('Not part of Roger V2.');
-  if (req.path === '/' || req.path === '/app' || req.path === '/app/' || req.path === '/app/index.html') return res.redirect(302, '/app/imessage-reviews.html');
+  if (req.path === '/' || req.path === '/app' || req.path === '/app/' || req.path === '/app/index.html') return res.redirect(302, '/app/v2.html');
   next();
 });
 /** the browser is opening a page (it can ask for the password); otherwise a page's own script is calling (it must not) */

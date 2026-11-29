@@ -11,6 +11,9 @@ import { getRun, launchBuild, newRun, queueVersion, updateConversation, updateRu
 import type { V2Candidate, V2Message, V2Run } from './types.js';
 import { v2Live } from './config.js';
 import { chargeInvite, hasResearch, inviteProblem, limitText, startResearch } from './research.js';
+import { questionByField } from './questions.js';
+/** "a, b and c" */
+export const listWords = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 import { listingCard } from '../imessage/custom-flow.js';
 import type { BusinessCandidate } from '../types.js';
 
@@ -61,8 +64,12 @@ async function step(run: V2Run, text: string, at: string): Promise<{ replies: V2
       }
       if (GREETING.test(text)) return { replies: [out(`Hi! I'm Roger. I can put together a preview of a website for your business. ${ASK_NAME}`)] };
       let res = await resolveBusiness({ text }, { search: savedBusinessSearch });
+      // the business's name as given, without the town: a town word is never a name match ("Radiant Plumbing, Austin TX"
+      // is not the saved "Austin Plumbing, Heating & Air" in Wisconsin)
+      const given = parseBusinessInput({ text }).name ?? text;
+      const close = (c: { name: string }) => nameSimilarity(c.name, given) >= 0.6 || nameMatch(c.name, given) >= 0.5;
       // a business Roger has not researched: found on Google (when live research is on), confirmed, then researched
-      if (v2Live() && res.status !== 'confirmed' && !res.candidates.some((c) => nameSimilarity(c.name, parseBusinessInput({ text }).name ?? text) >= 0.6 || nameMatch(c.name, text) >= 0.5)) {
+      if (v2Live() && res.status !== 'confirmed' && !res.candidates.some(close)) {
         const live = await resolveBusiness({ text }).catch(() => undefined);
         if (live?.status === 'need-name') return { replies: [out(`That looks like an address. ${ASK_NAME}`)] };
         if (live) res = live;
@@ -73,11 +80,10 @@ async function step(run: V2Run, text: string, at: string): Promise<{ replies: V2
         return { replies: await confirmCards(c) };
       }
       // only businesses whose name is close to the one given are offered (never a list of other researched businesses)
-      const given = parseBusinessInput({ text }).name ?? text;
       // close: the whole name is alike, or most of its words are there (allowing plurals and one-letter typos: "vouge tower")
-      const close = res.candidates.filter((c) => nameSimilarity(c.name, given) >= 0.6 || nameMatch(c.name, text) >= 0.5);
-      if (close.length) {
-        const choices = close.slice(0, 3).map(candidateOf);
+      const near = res.candidates.filter(close);
+      if (near.length) {
+        const choices = near.slice(0, 3).map(candidateOf);
         // one business: straight to "is this yours?" with its card
         if (choices.length === 1) {
           await updateRun(run.id, (r) => { r.candidate = choices[0]; r.stage = 'confirm'; delete r.choices; });
@@ -116,16 +122,36 @@ async function step(run: V2Run, text: string, at: string): Promise<{ replies: V2
       return { replies: [out(`Sorry, I just need a yes or no. ${confirmText(run.candidate!)}`, [YES_REPLY, NO_REPLY])] };
     }
     case 'asking': {
+      // one question of the owner round at a time: an answer is kept as the owner's own fact, a skip is remembered, and
+      // the next question follows; when the round is over the page is rebuilt once with everything the owner sent
       const field = run.asked!.field;
-      if (SKIP.test(text)) { await updateRun(run.id, (r) => { r.stage = 'review'; r.asked!.answeredAt = at; }); return { replies: [out('No problem. Your preview stays as it is; reply here any time with changes.')] }; }
-      const value = readAnswer(field, text);
-      if (!value) return { replies: [out(`Sorry, I didn't catch that. ${run.asked!.question}`, ['Skip for now'])] };
+      const brief = [...run.versions].reverse().find((v) => v.brief)?.brief;
+      const q = brief ? questionByField(brief, field) : undefined;
+      const skip = SKIP.test(text);
+      const value = skip ? null : (q ? q.read(text) : readAnswer(field, text));
+      if (!skip && !value) return { replies: [out(`Sorry, I didn't catch that. ${run.asked!.question}`, ['Skip'])] };
+      const round = run.round ?? { queue: [field], answered: [], skipped: [], startedAt: at };
+      const answered = value ? [...round.answered, field] : round.answered, skipped = skip ? [...round.skipped, field] : round.skipped;
+      const next = round.queue.find((f) => !answered.includes(f) && !skipped.includes(f));
+      const nextQ = next && brief ? questionByField(brief, next) : undefined;
+      const fact = value ? { ...ownerFact(field, value, at), ...(field === 'orderUrl' ? { label: 'order online' } : {}) } : undefined;
+      if (nextQ) {
+        const question = nextQ.ask(brief!);
+        await updateRun(run.id, (r) => { if (fact) r.ownerFacts[field] = fact; r.round = { ...round, answered, skipped }; r.asked = { field: next!, question, at }; });
+        return { replies: [out(`${value ? 'Got it.' : 'No problem.'} ${round.queue.indexOf(next!) + 1}/${round.queue.length}: ${question}`, nextQ.quickReplies ?? ['Skip'])] };
+      }
+      // the round is over
+      if (!answered.length) {
+        await updateRun(run.id, (r) => { r.round = { ...round, answered, skipped }; r.asked!.answeredAt = at; r.stage = 'review'; });
+        return { replies: [out('No problem. Your preview stays as it is; reply here any time with changes.')] };
+      }
+      const gains = answered.map((f) => (brief ? questionByField(brief, f)?.gain : undefined) ?? f);
       const vp = await inviteProblem(run, 'version', run.versions.length + 1);
-      if (vp) { await updateRun(run.id, (r) => { r.ownerFacts[field] = ownerFact(field, value, at); r.asked!.answeredAt = at; r.stage = 'review'; }); return { replies: [out(`Thanks, noted. ${limitText(vp)}`)] }; }
+      if (vp) { await updateRun(run.id, (r) => { if (fact) r.ownerFacts[field] = fact; r.round = { ...round, answered, skipped }; r.asked!.answeredAt = at; r.stage = 'review'; }); return { replies: [out(`Thanks, noted. ${limitText(vp)}`)] }; }
       let n = 0;
-      await updateRun(run.id, (r) => { r.ownerFacts[field] = ownerFact(field, value, at); r.asked!.answeredAt = at; r.stage = 'building'; n = queueVersion(r, `customer answered ${field}`).n; });
+      await updateRun(run.id, (r) => { if (fact) r.ownerFacts[field] = fact; r.round = { ...round, answered, skipped }; r.asked!.answeredAt = at; r.stage = 'building'; n = queueVersion(r, `customer answered: ${answered.join(', ')}`).n; });
       await chargeInvite(run, 'version', n);
-      return { replies: [out('Thanks! Updating your preview now.')], build: n };
+      return { replies: [out(`Thanks! Updating your preview with ${listWords(gains)} now.`)], build: n };
     }
     case 'researching': return { replies: [out("Still looking up your business. I'll design your preview next and text the link here.")] };
     case 'building': return { replies: [out("Still working on your preview. I'll text the link here.")] };

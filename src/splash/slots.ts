@@ -65,8 +65,8 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 const stars = (n: number) => `<span class="g-review__stars" role="img" aria-label="${n} out of 5 stars">${'★'.repeat(Math.round(n))}${'☆'.repeat(5 - Math.round(n))}</span>`;
 
 /** the "Selected reviews" block, from the reviews that pass selection now (none: the block's screen keeps only the rating) */
-export function reviewsBlock(live: LiveListing, opts: { names?: string[]; hide?: boolean; max?: number } = {}): string {
-  const choice = selectReviews(live.reviews, { names: opts.names, hide: opts.hide, max: opts.max ?? 3 });
+export function reviewsBlock(live: LiveListing, opts: { names?: string[]; hide?: boolean; max?: number; places?: string[] } = {}): string {
+  const choice = selectReviews(live.reviews, { names: opts.names, hide: opts.hide, max: opts.max ?? 3, places: opts.places });
   if (!choice.selected.length) return '';
   const maps = live.mapsUri ? `<a class="g-attr" href="${esc(live.mapsUri)}" target="_blank" rel="noopener">Google Maps</a>` : 'Google Maps';
   const items = choice.selected.map(({ review: r, text }, i) => {
@@ -81,7 +81,7 @@ export function reviewsBlock(live: LiveListing, opts: { names?: string[]; hide?:
 }
 
 /** at serve time: every Google slot filled from the live listing; a slot with nothing live to show is removed */
-export function fillGoogleSlots(html: string, live: LiveListing | null, opts: { names?: string[]; hideReviews?: boolean; now?: Date; /** remove a label an empty slot leaves alone ("Today" with no hours) */ hideEmpty?: boolean } = {}): string {
+export function fillGoogleSlots(html: string, live: LiveListing | null, opts: { places?: string[]; names?: string[]; hideReviews?: boolean; now?: Date; /** remove a label an empty slot leaves alone ("Today" with no hours) */ hideEmpty?: boolean } = {}): string {
   if (!html.includes('data-google=')) return html;
   const $ = load(html);
   const text: Record<string, string | undefined> = {
@@ -110,7 +110,7 @@ export function fillGoogleSlots(html: string, live: LiveListing | null, opts: { 
     });
   }
   $('[data-google="reviews"]').each((_, el) => {
-    const block = live ? reviewsBlock(live, { names: opts.names, hide: opts.hideReviews }) : '';
+    const block = live ? reviewsBlock(live, { names: opts.names, hide: opts.hideReviews, places: opts.places }) : '';
     if (block) $(el).html(block); else $(el).remove();
   });
   return $.html();

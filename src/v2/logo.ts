@@ -5,14 +5,38 @@
 import crypto from 'node:crypto';
 import sharp from 'sharp';
 import { studioDocs } from '../store.js';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { fetchRaw } from '../util/http.js';
 import type { V2Brief, V2LogoImage } from './types.js';
 
 type LogoFetcher = (url: string) => Promise<Buffer | null>;
+/** Wix serves resized copies (".../media/<file>/v1/fill/..."): its original file comes first, the copy as asked second */
+export const logoUrls = (url: string) => {
+  const wix = url.match(/^(https:\/\/static\.wixstatic\.com\/media\/[^/]+)\/v1\//);
+  return wix ? [wix[1], url] : [url];
+};
+const execFileP = promisify(execFile);
+/** the system's curl, a few tries with pauses: some networks reset Node's connection to certain image hosts (seen with
+ *  Wix's image server) while letting other clients through some of the time */
+async function curlFetch(url: string, tries = 3): Promise<Buffer | null> {
+  for (let i = 0; i < tries; i++) {
+    const r = await execFileP('curl', ['-sS', '-L', '--http1.1', '--proto', '=https', '--proto-redir', '=https', '-m', '20', '--max-filesize', '6000000', '-A', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', '-o', '-', '-w', '', '--fail', url],
+      { encoding: 'buffer', maxBuffer: 7_000_000, timeout: 25_000, windowsHide: true }).catch(() => null);
+    if (r?.stdout?.length) return r.stdout;
+    await new Promise((res) => setTimeout(res, 1200 * (i + 1)));
+  }
+  return null;
+}
 const realFetcher: LogoFetcher = async (url) => {
-  // some business sites are slow or refuse a bare client: a longer wait and a browser-like request
-  const res = await fetchRaw(url, { timeoutMs: 30_000, maxBytes: 6_000_000, asBrowser: true }).catch(() => null);
-  return res?.ok && res.body.length ? res.body : null;
+  for (const u of logoUrls(url)) {
+    // some business sites are slow or refuse a bare client: a longer wait and a browser-like request
+    const res = await fetchRaw(u, { timeoutMs: 30_000, maxBytes: 6_000_000, asBrowser: true }).catch(() => null);
+    if (res?.ok && res.body.length) return res.body;
+    const viaCurl = process.env.NODE_TEST_CONTEXT ? null : await curlFetch(u);
+    if (viaCurl) return viaCurl;
+  }
+  return null;
 };
 let fetcher: LogoFetcher = realFetcher;
 /** tests swap the download (no outbound request); null restores the real one */

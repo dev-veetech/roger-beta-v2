@@ -17,6 +17,7 @@ const R = await import('../src/v2/research.js');
 const D = await import('../src/v2/design.js');
 const { getRun } = await import('../src/v2/builds.js');
 const { getInvite } = await import('../src/beta.js');
+(await import('../src/v2/photo-labels.js')).v2PhotoLookDeps.look = async () => { throw new Error('no photo look in tests'); };
 D.setV2Transport(null); // no design call in this test: a build that starts fails plainly
 const server = app.listen(0);
 const BASE = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -36,7 +37,7 @@ test('the V2 site serves V2 only, and its staff pages need the staff password', 
   assert.equal((await fetch(`${BASE}/api/studio/jobs`, { headers: staff })).status, 404, 'the old Studio is not part of the V2 site');
   assert.equal((await fetch(`${BASE}/api/imessage/inbound`, { method: 'POST', headers: { ...staff, ...json }, body: '{}' })).status, 404);
   const root = await fetch(`${BASE}/`, { redirect: 'manual', headers: staff });
-  assert.equal(root.headers.get('location'), '/app/imessage-reviews.html');
+  assert.equal(root.headers.get('location'), '/app/v2.html', 'staff land on the V2 dashboard');
   assert.equal((await fetch(`${BASE}/api/v2/inbound`, { method: 'POST', headers: json, body: '{"from":"imsg-anon1","text":"hi"}' })).status, 401, 'no invite, no password: refused');
   assert.equal((await fetch(`${BASE}/api/studio/beta-invites`)).status, 401);
   assert.equal((await fetch(`${BASE}/api/health`)).status, 200);

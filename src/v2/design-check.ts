@@ -138,6 +138,22 @@ const MEASURE = `(() => {
     brokenImages: [...document.images].filter((i) => i.complete && i.naturalWidth === 0 && i.getBoundingClientRect().width > 0).length,
     images: [...document.images].filter((i) => i.naturalWidth > 0 && i.getBoundingClientRect().width > 0).length,
     googlePhotos: document.querySelectorAll('img[data-gphoto]').length, credits: [...document.querySelectorAll('.gcredit')].filter((c) => c.textContent.trim()).length,
+    // each Google photo credit must be readable where it sits: all four corners reachable (not clipped by a frame shape
+    // such as an oval or arch, not under another element)
+    hiddenCredits: (() => {
+      const sy = scrollY, out = [];
+      for (const c of document.querySelectorAll('.gcredit')) {
+        if (!c.textContent.trim()) continue;
+        const r0 = c.getBoundingClientRect();
+        if (r0.width < 1 || r0.height < 1) { out.push(c.textContent.trim().slice(0, 50)); continue; }
+        window.scrollTo(0, Math.max(0, r0.top + scrollY - innerHeight / 2));
+        const r = c.getBoundingClientRect();
+        const pts = [[r.left + 3, r.top + 3], [r.right - 3, r.top + 3], [r.left + 3, r.bottom - 3], [r.right - 3, r.bottom - 3]];
+        if (!pts.every(([x, y]) => { if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false; const h = document.elementFromPoint(x, y); return !!h && (h === c || c.contains(h)); })) out.push(c.textContent.trim().slice(0, 50));
+      }
+      window.scrollTo(0, sy);
+      return out;
+    })(),
     reviews: document.querySelectorAll('.g-review').length, pageHeight: document.documentElement.scrollHeight,
     reviewBlocks: document.querySelectorAll('.g-reviews__list').length,
     // the logo (mandatory): shown at the top of the page, and readable on the header behind it (a transparent logo's main
@@ -177,6 +193,13 @@ async function essentialContrast(page: Awaited<ReturnType<Awaited<ReturnType<Bro
       // text kept only for screen readers (the typed name behind a logo that shows it) is not on screen to be read
       if (e.closest('.v2-sr')) return [];
       const cs = getComputedStyle(e); if (cs.visibility === 'hidden' || +cs.opacity < 0.1) return [];
+      // visually hidden the standard ways (a design keeps the typed name for screen readers beside a logo that shows it):
+      // clipped away, or shrunk to a pixel or two, on itself or a parent
+      for (let x: Element | null = e; x; x = x.parentElement) {
+        const s = getComputedStyle(x), r = x.getBoundingClientRect();
+        if ((s.clip && s.clip !== 'auto') || /inset\(50%|circle\(0/.test(s.clipPath) || (r.width <= 2 && r.height <= 2) || ((r.width <= 2 || r.height <= 2) && s.overflow === 'hidden')) return [];
+        if (x === document.body) break;
+      }
       const base = { text: (e.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 40), color: cs.color, px: parseFloat(cs.fontSize), bold: +cs.fontWeight >= 700 };
       const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
       const out: { text: string; color: string; px: number; bold: boolean; x: number; y: number; w: number; h: number }[] = [];
@@ -212,7 +235,8 @@ export async function renderCheck(html: string, b: V2Brief, o: { browser?: Brows
   const widths: V2Check['render']['widths'] = [];
   try {
     for (const [width, height] of [[1440, 900], [390, 844]] as const) {
-      const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
+      // measured with motion paused (as a visitor who asks for reduced motion sees it): nothing mid-animation is judged
+      const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
       try {
         const page = await ctx.newPage();
         await page.setContent(html, { waitUntil: 'load', timeout: 60_000 }).catch(() => undefined);
@@ -244,6 +268,7 @@ export async function renderCheck(html: string, b: V2Brief, o: { browser?: Brows
         if (m.headingSkips) notes.push(`${at}: ${m.headingSkips} skipped heading level(s)`);
         if (m.smallText) notes.push(`${at}: ${m.smallText} text element(s) under 12px`);
         if (m.brokenImages) notes.push(`${at}: ${m.brokenImages} image(s) did not load`);
+        if (m.hiddenCredits?.length) problems.push(`${at}: ${m.hiddenCredits.length} Google photo credit(s) are cut off or covered (${m.hiddenCredits.slice(0, 2).join('; ')}). Every credit must be fully visible: a frame clipped to a shape (an oval, arch, circle or clip-path) cuts the corner where Roger places the credit, so give such photos a frame the credit fits in, or put the shape on a wrapper around the photo and its credit with room for it.`);
         if (m.decorationOverlaps) notes.push(`${at}: a decoration in a heading crosses ${m.decorationOverlaps} line(s) of its other words`);
         if (!m.logo) problems.push(`${at}: the page shows no logo (every page shows the business's logo, or a drawn mark beside the name, in its header).`);
         else if (m.logo.top > Math.max(220, height * 0.3)) problems.push(`${at}: the logo is not at the top of the page (top at ${m.logo.top}px).`);
@@ -252,6 +277,33 @@ export async function renderCheck(html: string, b: V2Brief, o: { browser?: Brows
         if (m.reviewBlocks > 1) notes.push(`${at}: the Google reviews appear ${m.reviewBlocks} times`);
         if (m.reviewsEdge !== null && m.reviewsEdge < 8) notes.push(`${at}: the Google reviews touch the edge of the window (${m.reviewsEdge}px)`);
         widths.push({ width, height, metrics: { ...m, weakestEssential: [...text].sort((x, y) => x.ratio / x.need - y.ratio / y.need)[0] ?? null }, problems: [...new Set(problems)], notes: [...new Set(notes)] });
+      } finally { await ctx.close().catch(() => undefined); }
+    }
+    // the motion itself, played as a phone visitor sees it: the script runs without errors, and after scrolling through
+    // the page every marked element has arrived (motion never leaves content hidden)
+    const phone = widths.find((w) => w.width === 390);
+    if (phone && /data-motion/.test(html)) {
+      const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
+      try {
+        const page = await ctx.newPage();
+        const errors: string[] = [];
+        page.on('pageerror', (e) => errors.push(String(e.message).slice(0, 160)));
+        await page.setContent(html, { waitUntil: 'load', timeout: 60_000 }).catch(() => undefined);
+        await page.waitForTimeout(1500);
+        await page.evaluate(async () => { for (let y = 0; y <= document.documentElement.scrollHeight; y += innerHeight * 0.5) { scrollTo(0, y); await new Promise((r) => setTimeout(r, 160)); } }).catch(() => undefined);
+        await page.waitForTimeout(1600);
+        const m = await page.evaluate(() => {
+          const marked = [...document.querySelectorAll('[data-motion]')];
+          const parts = marked.flatMap((e) => (e.getAttribute('data-motion') === 'stagger' ? [...e.children] : [e]));
+          const hidden = parts.filter((e) => { const cs = getComputedStyle(e); return e.getBoundingClientRect().height > 0 && (+cs.opacity < 0.5 || cs.visibility === 'hidden'); }).length;
+          return { on: document.documentElement.classList.contains('rm-on'), marked: marked.length, kinds: marked.map((e) => e.getAttribute('data-motion')), hidden };
+        }) as { on: boolean; marked: number; kinds: string[]; hidden: number };
+        const counts = m.kinds.reduce<Record<string, number>>((a, k) => { a[k] = (a[k] ?? 0) + 1; return a; }, {});
+        phone.metrics.motion = { ...m, errors };
+        if (errors.length) phone.problems.push(`at 390px: the motion script failed (${errors[0]}).`);
+        else if (!m.on) phone.notes.push('at 390px: the motion script did not start');
+        if (m.hidden) phone.problems.push(`at 390px: ${m.hidden} animated element(s) stayed hidden after scrolling through the page.`);
+        phone.notes.push(`motion: ${Object.entries(counts).map(([k, n]) => `${n} ${k}`).join(', ')}`);
       } finally { await ctx.close().catch(() => undefined); }
     }
   } finally { if (!o.browser) await browser.close().catch(() => undefined); }

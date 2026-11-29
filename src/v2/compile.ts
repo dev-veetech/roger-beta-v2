@@ -19,11 +19,15 @@ import { config } from '../config.js';
 import { fontFaceCss, selfHostFonts } from '../splash/fonts.js';
 import { labelMismatch, pageActions } from './page.js';
 import type { V2Brief, V2Code, V2Fact } from './types.js';
+import { MOTION_CSS, motionPath, placeMotion } from './motion.js';
+import { HOURS_CSS, placeHours } from './hours.js';
+import { CARDS_CSS, placeCards } from './cards.js';
+import type { CardStyle, HoursStyle } from './directions.js';
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const KEEP = new Set('header nav main footer section article aside div span p h1 h2 h3 h4 h5 h6 a ul ol li dl dt dd figure figcaption img strong em b i small br hr address time blockquote cite q mark abbr sup sub s u del ins details summary svg path circle rect line polyline polygon g ellipse title defs lineargradient radialgradient stop'.split(' '));
 const DROP = new Set('script style iframe object embed form input button select textarea option label link meta base video audio source track canvas noscript template frame frameset applet math foreignobject use image animate animatemotion animatetransform set picture'.split(' '));
-const ATTR = /^(id|class|role|title|lang|dir|aria-[a-z-]+|data-(fact|fact-list|if|claim|action|primary|photo|google|logo)|href|alt|open|viewbox|preserveaspectratio|d|fill|stroke|stroke-width|stroke-linecap|stroke-linejoin|stroke-dasharray|cx|cy|r|rx|ry|x|y|x1|y1|x2|y2|width|height|points|transform|fill-rule|clip-rule|opacity|offset|stop-color|stop-opacity|gradientunits|xmlns|focusable|datetime)$/i;
+const ATTR = /^(id|class|role|title|lang|dir|aria-[a-z-]+|data-(fact|fact-list|if|claim|action|primary|photo|google|logo|motion|motion-hover|icons|hero-slides)|href|alt|open|viewbox|preserveaspectratio|d|fill|stroke|stroke-width|stroke-linecap|stroke-linejoin|stroke-dasharray|cx|cy|r|rx|ry|x|y|x1|y1|x2|y2|width|height|points|transform|fill-rule|clip-rule|opacity|offset|stop-color|stop-opacity|gradientunits|xmlns|focusable|datetime)$/i;
 export const GOOGLE_SLOTS = ['reviews', 'rating', 'review_count', 'hours_today', 'open_now'];
 
 /** the generated code with everything unsafe removed, and what was removed */
@@ -42,14 +46,27 @@ export function sanitizeDesign(code: V2Code): { html: string; css: string; fonts
       if (node.attr('data-action') !== undefined) node.removeAttr('href'); // Roger writes it
       else if (href !== undefined && !(href.startsWith('#') && ids.has(href.slice(1)))) { removed.push(`link "${href.slice(0, 60)}" (not an action or an anchor on the page)`); node.removeAttr('href'); }
     } else if (node.attr('href') !== undefined) node.removeAttr('href');
-    if (tag === 'img' && node.attr('data-photo') === undefined && node.attr('data-logo') === undefined) { removed.push('an image that is not one of the cleared photos'); node.remove(); }
+    if (tag === 'img' && node.attr('data-photo') === undefined && node.attr('data-logo') === undefined && node.attr('data-hero-slides') === undefined) { removed.push('an image that is not one of the cleared photos'); node.remove(); }
   });
   // CSS: no outside loads, no fonts of its own, no escape from its style element
   let css = code.css.replace(/<\/style/gi, '');
   const before = css;
   css = css.replace(/@import[^;]*;?/gi, '').replace(/@font-face\s*\{[^}]*\}/gi, '').replace(/[^;{}]*\b(?:url|image-set|expression)\s*\([^)]*\)[^;{}]*;?/gi, '').replace(/[^;{}]*(?:-moz-binding|(?:^|[\s;{])behavior\s*:)[^;{}]*;?/gi, '');
   if (css !== before) removed.push('CSS that loads outside resources or fonts (url(), @import, @font-face)');
-  const fonts = code.fonts.filter((f) => /^[A-Za-z][A-Za-z0-9 ]{0,59}$/.test(f)).slice(0, 2);
+  // CSS-made text: none on what Roger fills (the Google slots, facts and lists already carry their own words and
+  // separators), and no words or numbers anywhere (they would sit outside the truth checks); symbols, empty boxes,
+  // counters and attr() stay
+  const textCss = css;
+  css = css.replace(/([^{}]*)\{([^{}]*)\}/g, (rule, sel: string, body: string) => {
+    const filled = /\[data-(?:google|fact|fact-list)\b/.test(sel);
+    const kept = body.replace(/(^|;)\s*content\s*:\s*([^;]*)(?=;|$)/gi, (decl, lead: string, value: string) => {
+      const words = (value.match(/(["'])(?:\\.|(?!\1).)*\1/g) ?? []).some((q) => /[A-Za-z0-9]/.test(q.slice(1, -1).replace(/\\[0-9a-fA-F]{1,6}\s?/g, '')));
+      return filled && !/^\s*(?:""|''|none)\s*$/.test(value) || words ? lead : decl;
+    });
+    return kept === body ? rule : `${sel}{${kept}}`;
+  });
+  if (css !== textCss) removed.push('CSS-made text (words or numbers in content:, or text added to what Roger fills)');
+  const fonts =code.fonts.filter((f) => /^[A-Za-z][A-Za-z0-9 ]{0,59}$/.test(f)).slice(0, 2);
   if (fonts.length !== code.fonts.length) removed.push('a font name that is not a plain family name');
   return { html: $.html(), css, fonts, removed: [...new Set(removed)] };
 }
@@ -62,10 +79,12 @@ const asText = (f: V2Fact) => (Array.isArray(f.value) ? f.value.join(', ') : Str
 
 /** facts, conditionals, actions and photos filled into sanitized markup (Google content stays as slots) */
 /** returns what Roger changed to keep the page truthful (an action whose label names another destination) */
-export function fillDesign($: CheerioAPI, b: V2Brief, o: { imageBase: string; logoPlate?: 'light' | 'dark' }): string[] {
+export function fillDesign($: CheerioAPI, b: V2Brief, o: { imageBase: string; logoPlate?: 'light' | 'dark'; hoursStyle?: HoursStyle }): string[] {
   const fixes: string[] = [];
   $('[data-if]').each((_, el) => { const f = factOf(b, $(el).attr('data-if')!); if (!f?.usable) $(el).remove(); });
   $('[data-fact]').each((_, el) => { const f = factOf(b, $(el).attr('data-fact')!); if (!f?.usable) $(el).remove(); else $(el).text(asText(f)); });
+  // opening hours: Roger's designed hours (alike days told once, icons, today and open now) where the design bound them
+  { const hf = factOf(b, 'hours'); if (hf?.usable && Array.isArray(hf.value)) fixes.push(...placeHours($, hf.value as string[], o.hoursStyle)); }
   $('[data-fact-list]').each((_, el) => {
     const f = factOf(b, $(el).attr('data-fact-list')!);
     if (!f?.usable) { $(el).remove(); return; }
@@ -271,22 +290,72 @@ export function placeLogo($: CheerioAPI, b: V2Brief, plate?: 'light' | 'dark'): 
   return fixes;
 }
 
-const REVIEW_CSS = ':where(h1,h2,h3) :where(span):has(> svg[aria-hidden="true"]){margin-inline:.3em;padding-inline:.18em}[data-v2-solo]{display:block!important}[data-v2-solo]>*{max-width:760px}:where(.g-rating .g-attr){color:inherit;text-decoration:underline}:where(main,body,section,article,footer)>:where([data-google="reviews"]){box-sizing:border-box;width:100%;max-width:1160px;margin-inline:auto;padding-inline:clamp(16px,4vw,40px)}:where(.g-reviews__list){list-style:none;padding:0;margin:0}:where(.g-review){margin:0 0 16px}:where(.g-review__text) p{margin:0}:where(.g-review__by,.g-reviews__how){font-size:14px}:where(.g-review__avatar){border-radius:50%;vertical-align:middle;margin-right:6px}';
+const REVIEW_CSS = '.v2-rating-card{display:grid;justify-items:center;gap:6px;max-width:420px;margin:24px auto 0;padding:26px 24px;border-radius:20px;text-align:center;border:1px solid color-mix(in srgb,currentColor 18%,transparent);background:color-mix(in srgb,currentColor 6%,transparent)}.v2-rating-card__stars{font-size:1.6rem;letter-spacing:.12em;color:#f5a623}.v2-rating-card__score{font-size:clamp(2.4rem,6vw,3.4rem);font-weight:800;line-height:1}.v2-rating-card__score small{font-size:.38em;font-weight:600;opacity:.75}.v2-rating-card__count{font-weight:600;opacity:.85}.v2-rating-card__link{margin-top:6px;font-weight:700;color:inherit;text-decoration:underline;text-underline-offset:3px}:where(h1,h2,h3) :where(span):has(> svg[aria-hidden="true"]){margin-inline:.3em;padding-inline:.18em}[data-v2-solo]{display:block!important}[data-v2-solo]>*{max-width:760px}:where(.g-rating .g-attr){color:inherit;text-decoration:underline}:where(main,body,section,article,footer)>:where([data-google="reviews"]){box-sizing:border-box;width:100%;max-width:1160px;margin-inline:auto;padding-inline:clamp(16px,4vw,40px)}:where(.g-reviews__list){list-style:none;padding:0;margin:0}:where(.g-review){margin:0 0 16px}:where(.g-review__text) p{margin:0}:where(.g-review__by,.g-reviews__how){font-size:14px}:where(.g-review__avatar){border-radius:50%;vertical-align:middle;margin-right:6px}';
 
 /** tests only: text Roger itself writes into the head (to reproduce a fault in Roger's own pipeline, such as the font-preload bug) */
 let testHeadFault = '';
 export const setV2TestHeadFault = (s: string) => { testHeadFault = s; };
 
 /** the whole document: sanitized, filled, with fonts and the required photo CSS; a ribbon outside the design */
-export async function compileDesign(code: V2Code, b: V2Brief, o: { base: string; runId: string; ribbon?: string; fonts?: typeof selfHostFonts; logoPlate?: 'light' | 'dark' }): Promise<{ html: string; removed: string[]; cssProblems: string[] }> {
+/** a real photo's caption goes with it when AI images take its place (its figure's caption, or a line beside it that
+ *  repeats the photo's label): an invented picture never carries a real photo's words */
+function dropCaption($: CheerioAPI, b: V2Brief, img: ReturnType<CheerioAPI>): string[] {
+  const label = b.photos.find((p) => p.id === img.attr('data-photo'))?.label?.trim();
+  const scope = img.closest('figure').length ? img.closest('figure') : img.parent().parent();
+  const caps = scope.find('figcaption').add(label ? scope.find('p,span,small,div').filter((_, el) => !$(el).children().length && $(el).text().trim() === label) : []);
+  if (!caps.length) return [];
+  caps.remove();
+  return ['hero: the real photo caption was removed with it (AI images took its place)'];
+}
+
+/** where AI hero photos go: the frame the design made for them, or the hero's own photo (never a photo further down) */
+export function heroFrame($: CheerioAPI) {
+  return [$('img[data-hero-slides]').first(), $('[data-motion="hero"] img[data-photo]').first(), $('section:has(h1) img[data-photo]').first()].find((x) => x.length);
+}
+
+export async function compileDesign(code: V2Code, b: V2Brief, o: { base: string; runId: string; ribbon?: string; fonts?: typeof selfHostFonts; logoPlate?: 'light' | 'dark'; heroImage?: { id: string; alt: string; model: string }; heroShow?: { ids: string[]; alt: string; kind: string; seconds: number }; parts?: { hours: HoursStyle; cards: CardStyle } }): Promise<{ html: string; removed: string[]; cssProblems: string[] }> {
   const s = sanitizeDesign(code);
   const $ = load(s.html, {}, false);
-  const fixes = fillDesign($, b, { imageBase: `${o.base}/v2/img/${o.runId}`, logoPlate: o.logoPlate });
+  const fixes = fillDesign($, b, { imageBase: `${o.base}/v2/img/${o.runId}`, logoPlate: o.logoPlate, hoursStyle: o.parts?.hours });
+  // dishes and services as Roger's icon cards (3D or line icons, chosen by the design or by the kind of business)
+  fixes.push(...placeCards($, b, o.base, o.parts?.cards));
+  // the section the Google reviews sit in, marked: when no review passes at view time the whole section is removed
+  $('[data-google="reviews"]').each((_, el) => { const sec = $(el).closest('section'); if (sec.length && sec.find('h2, h3').length) sec.attr('data-v2-reviews', ''); });
+  // motion: the design's marks where they fit, or the subtle default (played by Roger's runtime, never the design's script)
+  fixes.push(...placeMotion($));
+  // an AI-generated hero image (Roger's own file) takes the hero photo's place; the Google credit goes with the Google photo
+  if (o.heroShow && o.heroShow.ids.length >= 2) {
+    // a hero slideshow of AI-generated images (Roger's own files) in the hero photo's place; the way it moves is the
+    // business's own (data-heroshow), played by Roger's runtime; without it (or with reduced motion) the first image stands
+    const hero = heroFrame($);
+    if (hero) {
+      const show = o.heroShow;
+      const g = (id: string, w: number) => `${o.base}/v2/gen/${o.runId}/${id}/${w}`;
+      const img = (id: string, i: number) => `<img class="v2-slide" src="${g(id, 1600)}" srcset="${g(id, 800)} 800w, ${g(id, 1600)} 1600w, ${g(id, 2400)} 2400w" sizes="100vw" alt="${i === 0 ? esc(show.alt) : ''}" data-generated="ai"${i ? ' loading="lazy"' : ''}>`;
+      hero.siblings('.gcredit').remove();
+      fixes.push(...dropCaption($, b, hero));
+      hero.closest('[data-motion="parallax"]').removeAttr('data-motion');
+      hero.replaceWith(`<div class="v2-heroshow" data-heroshow="${esc(show.kind)}" data-seconds="${show.seconds}" role="group" aria-roledescription="slideshow" aria-label="Photos">${show.ids.map(img).join('')}<button type="button" class="v2-heroshow__pause" aria-label="Pause the slideshow" aria-pressed="false"><span aria-hidden="true"></span></button></div>`);
+      fixes.push(`hero: a slideshow of ${show.ids.length} AI-generated illustrations ("${show.kind}" motion, ${show.seconds}s each) replaces the hero photo; they show no real place, person, sign or dish of this business, and staff and the owner approve them before publication`);
+    }
+  } else if (o.heroImage) {
+    const hero = heroFrame($);
+    if (hero) {
+      const g = (w: number) => `${o.base}/v2/gen/${o.runId}/${o.heroImage!.id}/${w}`;
+      hero.siblings('.gcredit').remove();
+      fixes.push(...dropCaption($, b, hero));
+      for (const a of ['data-gphoto', 'data-gsize', 'data-gfp', 'data-photo', 'data-hero-slides']) hero.removeAttr(a);
+      hero.attr('src', g(1600)).attr('srcset', `${g(800)} 800w, ${g(1600)} 1600w, ${g(2400)} 2400w`).attr('sizes', '100vw').attr('alt', o.heroImage.alt).attr('data-generated', 'ai');
+      fixes.push(`hero: an AI-generated illustration (${o.heroImage.model}) replaces the hero photo; it shows no real place, person, sign or dish of this business, and staff and the owner approve it before publication`);
+    }
+  }
+  // a frame the design made for AI hero photos that are not there (yet): removed, never shown empty
+  if ($('img[data-hero-slides]').length) { $('img[data-hero-slides]').remove(); fixes.push('hero: the frame for AI hero photos was removed (no AI hero photos yet)'); }
   const faces = s.fonts.length ? await (o.fonts ?? selfHostFonts)(s.fonts).catch(() => ({ faces: [], missing: s.fonts })) : { faces: [], missing: [] };
   const fontCss = fontFaceCss(faces.faces, o.base);
   const ribbon = o.ribbon ? `<div class="v2-ribbon" style="position:relative;z-index:2147483001;background:#1d2433;color:#fff;font:600 13px/1.3 system-ui,sans-serif;text-align:center;padding:8px 12px">${esc(o.ribbon)}</div>` : '';
   const title = `${esc(String(b.identity.name.value ?? 'Preview'))} · preview`;
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${title}</title>${testHeadFault}${fontCss.preload ? `<link rel="preload" href="${esc(fontCss.preload)}" as="font" type="font/woff2" crossorigin>` : ''}<style>${fontCss.css}${PHOTO_CSS_REV2}${LISTING_CSS}${REVIEW_CSS}${LOGO_CSS}</style><style>${s.css}</style></head><body>${ribbon}${$.html()}</body></html>`;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${title}</title>${testHeadFault}${fontCss.preload ? `<link rel="preload" href="${esc(fontCss.preload)}" as="font" type="font/woff2" crossorigin>` : ''}<style>${fontCss.css}${PHOTO_CSS_REV2}${LISTING_CSS}${REVIEW_CSS}${LOGO_CSS}${MOTION_CSS}${HOURS_CSS}${CARDS_CSS}</style><style>${s.css}</style></head><body>${ribbon}${$.html()}<script src="${esc(o.base)}${motionPath}" defer></script></body></html>`;
   return { html, removed: [...s.removed, ...fixes.map((x) => `fixed: ${x}`), ...faces.missing.map((f) => `font "${f}" (not available: the page's fallback font is used)`)], cssProblems: cssProblems(s.css) };
 }
 
@@ -327,18 +396,44 @@ export async function serveDesign(html: string, b: V2Brief, o: { page?: string }
   const need = googleNeeds(html);
   if (!b.placeId || config.mock) {
     let out = need.photos ? await fillListingPhotos(html, { page }).catch(() => html) : html;
-    if (hasSlots(out)) out = fillGoogleSlots(out, b.placeId ? await liveListing(b.placeId).catch(() => null) : null, { hideEmpty: true });
-    return dropEmptyRatings(out);
+    const live = b.placeId ? await liveListing(b.placeId).catch(() => null) : null;
+    if (hasSlots(out)) out = fillGoogleSlots(out, live, { hideEmpty: true, places: placesOf(b) });
+    return dropEmptyRatings(ratingFallback(out, live));
   }
   const view = need.fields.length ? await placeForView(b.placeId, [...(need.photos ? ['photos'] : []), ...need.fields]).catch(() => null) : null;
   let out = !need.photos ? html : await fillListingPhotos(html, { page, ...(need.fields.length ? { photos: async () => { if (!view) throw new Error('the listing could not be read'); return view.photos; } } : {}) }).catch(() => html);
-  if (hasSlots(out)) out = fillGoogleSlots(out, view?.live ?? null, { hideEmpty: true });
-  return dropEmptyRatings(out);
+  if (hasSlots(out)) out = fillGoogleSlots(out, view?.live ?? null, { hideEmpty: true, places: placesOf(b) });
+  return dropEmptyRatings(ratingFallback(out, view?.live ?? null));
+}
+/** the business's own name and town: words a review may use that are never a person's name */
+const placesOf = (b: V2Brief) => [String(b.identity.name.value ?? ''), String(factOf(b, 'city')?.value ?? '')].filter(Boolean);
+/**
+ * A reviews section with no quote that passes selection now still says what guests think: Google's rating and count,
+ * labelled and linked to the reviews on Google Maps (never an empty heading, never a quote that did not pass).
+ */
+export function ratingFallback(html: string, live: { rating?: number; userRatingCount?: number; mapsUri?: string } | null): string {
+  if (!html.includes('data-v2-reviews') || !live?.rating || !live.userRatingCount) return html;
+  const $ = load(html);
+  $('[data-v2-reviews]').each((_, el) => {
+    const sec = $(el);
+    if (sec.find('.g-review, .v2-rating-card').length) return;
+    const r = live.rating!, full = Math.round(r);
+    const stars = `${'★'.repeat(full)}${'☆'.repeat(5 - full)}`;
+    const link = live.mapsUri ? `<a class="v2-rating-card__link" href="${esc(live.mapsUri)}" target="_blank" rel="noopener">Read them on Google Maps</a>` : '<span class="v2-rating-card__link">On Google Maps</span>';
+    const card = `<div class="v2-rating-card"><span class="v2-rating-card__stars" aria-hidden="true">${stars}</span><span class="v2-rating-card__score">${r.toFixed(1)} <small>out of 5</small></span><span class="v2-rating-card__count">${live.userRatingCount!.toLocaleString('en-US')} Google reviews</span>${link}</div>`;
+    const head = sec.find('h2, h3').first();
+    const holder = head.parent().is(sec) ? head : head.parent();
+    holder.after(card);
+  });
+  return $.html();
 }
 /** a rating line whose live rating is unavailable goes whole (never "out of 5" without its number) */
-function dropEmptyRatings(html: string): string {
-  if (!html.includes('g-rating')) return html;
+export function dropEmptyRatings(html: string): string {
+  if (!html.includes('g-rating') && !html.includes('data-v2-reviews')) return html;
   const $ = load(html);
   $('.g-rating').each((_, el) => { if (!$(el).find('[data-google="rating"]').text().trim()) $(el).remove(); });
+  // a section made for the Google reviews, with none to show now (none passed selection, or none came): the section goes,
+  // heading and all, rather than stand empty; it comes back by itself when reviews that pass are there
+  $('[data-v2-reviews]').each((_, el) => { if (!$(el).find('.g-review, .v2-rating-card').length) $(el).remove(); else $(el).removeAttr('data-v2-reviews'); });
   return $.html();
 }

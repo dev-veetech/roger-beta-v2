@@ -36,6 +36,7 @@
     "cheerio": "^1.2.0",
     "dotenv": "^18.0.9",
     "express": "^4.22.3",
+    "gsap": "3.15.1",
     "lighthouse": "^13.6.0",
     "lucide-static": "^1.61.0",
     "motion": "14.14.0",
@@ -47,6 +48,8 @@
     "zod": "^3.25.76"
   },
   "devDependencies": {
+    "@lobehub/fluent-emoji-3d": "1.1.0",
+    "@tabler/icons": "3.53.0",
     "@types/express": "^4.17.25",
     "@types/multer": "^2.3.0",
     "@types/node": "^26.6.5",

@@ -52,6 +52,8 @@ export async function savedPhotoLabels(businessKey: string): Promise<{ photos: P
   const jobs = [
     ...(await studioDocs.list<Saved>('splash-jobs')).map((j) => ({ j, kind: 'splash job' })),
     ...(await studioDocs.list<Saved>('studio-frontend-jobs')).map((j) => ({ j, kind: 'site job' })),
+    // V2's own look at the listing's photos (src/v2/photo-labels.ts), for a business no earlier job labelled
+    ...(await studioDocs.list<Saved>('v2-photo-labels')).map((j) => ({ j, kind: 'V2 photo look' })),
   ].filter(({ j }) => (j.plan?.businessKey ?? j.businessKey) === businessKey && j.input?.photos?.some((p) => photoSubject(p)))
     .sort((a, b) => a.j.createdAt.localeCompare(b.j.createdAt));
   const byId = new Map<string, Photo>(), from = new Set<string>(), reviews = new Map<string, string>();
@@ -113,6 +115,9 @@ export async function buildV2Brief(brief: BusinessBrief, opts: { ownerFacts?: Re
     menuUrl: menuOf(brief, opts.inventory),
   };
   for (const [k, f] of Object.entries(opts.ownerFacts ?? {})) facts[k] = f;
+  // a logo link the owner sent is their logo (confirmed); it is never a fact the page shows as text
+  const ownerLogo = facts.logo?.usable && typeof facts.logo.value === 'string' ? facts.logo : undefined;
+  delete (facts as Record<string, V2Fact>).logo;
   const missing = IMPORTANT.filter((k) => !facts[k].usable).map((k) => ({ field: k, why: facts[k].status === 'unknown' ? 'not found in the saved research' : `${facts[k].status.replace('_', ' ')} in the saved research`, ask: ASK[k] ?? null }));
 
   const locs = brief.locations;
@@ -124,7 +129,9 @@ export async function buildV2Brief(brief: BusinessBrief, opts: { ownerFacts?: Re
 
   // the logo itself only when its identity is established (verified in the research, or confirmed by the owner); otherwise a wordmark
   const logo = brief.brand.logo;
-  const logoCandidate: V2Brief['logoCandidate'] = logo.value?.url
+  const logoCandidate: V2Brief['logoCandidate'] = ownerLogo
+    ? { url: String(ownerLogo.value), status: 'confirmed', sources: ownerLogo.sources, usable: /^https:\/\//i.test(String(ownerLogo.value)), note: 'sent by the owner' }
+    : logo.value?.url
     ? { url: logo.value.url, status: logo.status === 'verified' ? 'confirmed' : 'candidate', sources: logo.sources.map(v2Source), usable: logo.status === 'verified' && /^https:\/\//i.test(logo.value.url), note: logo.status === 'verified' ? 'verified in the research' : 'found on the website but not confirmed as the logo: the page uses a text wordmark until the owner confirms it' }
     : { url: null, status: 'none', sources: [], usable: false, note: 'no logo found in the saved research: a text wordmark' };
 
@@ -154,7 +161,9 @@ export async function buildV2Brief(brief: BusinessBrief, opts: { ownerFacts?: Re
   const labelled = new Set(photos.map((p) => p.id));
   for (const [source, ids] of [['google', brief.assets.google.ids], ['website', brief.assets.website.ids]] as const) for (const id of ids) if (!labelled.has(id)) photos.push({ id, source, label: null, labelFrom: null, gate: 'review', cleared: false, reasons: ['no saved label: what it shows is unknown (V2 makes no vision call)'], shown: false, notShownWhy: 'not cleared for a customer preview', inspection: 'saved label only' });
 
-  const desiredAction = facts.orderUrl.usable ? { id: 'order', why: `the website leads with "${facts.orderUrl.label}"` }
+  // the page leads with ordering only when the website itself does: an order link the owner sends is an extra action (the
+  // design adds it), never a change of main action under a saved design
+  const desiredAction = facts.orderUrl.usable && facts.orderUrl.sources.some((x) => x.type === 'website') ? { id: 'order', why: `the website leads with "${facts.orderUrl.label}"` }
     : facts.phone.usable ? { id: 'call', why: 'a verified phone number and no online ordering or booking link' }
       : facts.address.usable ? { id: 'directions', why: 'a verified address and no phone or order link' } : { id: 'website', why: 'only the website is known' };
   return {

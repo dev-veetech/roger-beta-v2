@@ -24,10 +24,12 @@ export function trimReview(text: string, max = 280): string {
   return `${cut.replace(/[,;:.\s]+$/, '')}…`;
 }
 
-export function selectReviews(reviews: LiveReview[], opts: { names?: string[]; max?: number; hide?: boolean } = {}): ReviewChoice {
+export function selectReviews(reviews: LiveReview[], opts: { names?: string[]; max?: number; hide?: boolean; /** the business's own name and town: their words are never a person ("We visited Karachi BBQ") */ places?: string[] } = {}): ReviewChoice {
   const howChosen = 'Selected from recent 4- and 5-star Google reviews.';
   if (opts.hide) return { selected: [], skipped: reviews.map((_, index) => ({ index, reason: 'reviews are not shown for this trade' })), howChosen };
   const names = (opts.names ?? []).map((n) => n.trim()).filter((n) => n.length > 1);
+  const placeWords = new Set((opts.places ?? []).flatMap((p) => p.split(/[^A-Za-z]+/)).filter((w) => w.length > 2).map((w) => w.toLowerCase()));
+  const notName = (w: string) => NOT_NAMES.has(w) || placeWords.has(w.toLowerCase());
   const selected: ReviewChoice['selected'] = [], skipped: ReviewChoice['skipped'] = [];
   reviews.forEach((review, index) => {
     const text = review.text ?? '';
@@ -37,7 +39,7 @@ export function selectReviews(reviews: LiveReview[], opts: { names?: string[]; m
       : text.trim().length < 30 ? 'too short to quote'
       : HEALTH.test(text) ? 'mentions a health condition'
       : COMPLAINT.test(text) ? 'contains a complaint'
-      : names.some((n) => new RegExp(`\\b${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(text)) || (named && !NOT_NAMES.has(named[0].split(/\s+/).pop()!) && !NOT_NAMES.has(named[0].split(/\s+/)[0])) ? 'names another person'
+      : names.some((n) => new RegExp(`\\b${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(text)) || (named && !notName(named[0].split(/\s+/).pop()!) && !notName(named[0].split(/\s+/)[0])) ? 'names another person'
       : '';
     if (reason) skipped.push({ index, reason });
     else if (selected.length < (opts.max ?? 4)) selected.push({ index, review, text: trimReview(text) });

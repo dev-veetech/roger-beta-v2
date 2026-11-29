@@ -139,6 +139,31 @@ v2Routes.post('/runs/:id/versions/:n/publish', wrap(async (req, res) => {
 
 /** the customer's private link: the newest version shared with them (or an earlier shared one, ?v=n) */
 export const v2PublicRoutes = express.Router();
+// a 3D icon for the dish and service cards (Microsoft Fluent Emoji 3D, MIT), bundled by Roger
+v2PublicRoutes.get('/icon3d/:code.webp', wrap(async (req, res) => {
+  const { ICONS_3D } = await import('./vendor/icons.js');
+  const data = ICONS_3D[String(req.params.code)];
+  if (!data) return res.status(404).type('text/plain').send('Not available.');
+  res.set({ 'content-type': 'image/webp', 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' }).send(Buffer.from(data, 'base64'));
+}));
+// an AI-generated hero image (Roger's own file), sized for the screen
+v2PublicRoutes.get('/gen/:run/:id/:w', wrap(async (req, res) => {
+  const w = Number(req.params.w);
+  if (!RUN_ID.test(String(req.params.run)) || !/^gen_[a-f0-9]{12}$/.test(String(req.params.id)) || !(w >= 320 && w <= 2400)) return res.status(404).type('text/plain').send('Not available.');
+  const { heroImageBytes } = await import('./hero-image.js');
+  const buf = await heroImageBytes(String(req.params.run), String(req.params.id), w);
+  if (!buf) return res.status(404).type('text/plain').send('Not available.');
+  res.set({ 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' }).send(buf);
+}));
+// Roger's motion runtime (GSAP + ScrollTrigger and Motion's gestures), one cached file per version: pages name it by hash
+v2PublicRoutes.get('/motion-:hash.js', wrap(async (req, res) => {
+  const { motionHash } = await import('./motion.js');
+  if (!/^[a-f0-9]{10}$/.test(String(req.params.hash))) return res.status(404).type('text/plain').send('Not available.');
+  const { V2_MOTION_JS } = await import('./vendor/motion-runtime.js');
+  // a page built with an earlier runtime gets the current one (it reads the same marks); only the current name is cached for good
+  const current = req.params.hash === motionHash;
+  res.set({ 'content-type': 'text/javascript; charset=utf-8', 'cache-control': current ? 'public, max-age=31536000, immutable' : 'public, max-age=300', 'x-content-type-options': 'nosniff' }).send(V2_MOTION_JS);
+}));
 v2PublicRoutes.get('/p/:token', wrap(async (req, res) => {
   const token = String(req.params.token);
   const r = PREVIEW_TOKEN.test(token) ? await runForToken(token) : undefined;
@@ -157,4 +182,65 @@ v2PublicRoutes.get('/img/:run/:photo/:w', wrap(async (req, res) => {
     const img = await sizedImage(p.url, w, formatFor(String(req.headers.accept ?? '')));
     res.set({ 'cache-control': 'private, max-age=3600', 'x-robots-tag': 'noindex', vary: 'Accept' }).type(img.type).send(img.body);
   } catch (e) { res.status(e instanceof ImageError ? e.status : 502).type('text/plain').send('Image not available.'); }
+}));
+
+// ── the staff dashboard (/app/v2.html): every V2 conversation, where it is, what Roger researched and made ──
+const shortValue = (v: unknown): string | null => { const t = Array.isArray(v) ? v.join(', ') : v == null ? null : String(v); return t === null ? null : t.slice(0, 300); };
+/** a research job's state, read live (where research is, or where it stopped) */
+async function researchState(r: V2Run) {
+  if (!r.research) return null;
+  const { getStudioJob } = await import('../studio/jobs.js');
+  const job = await getStudioJob(r.research.jobId).catch(() => undefined);
+  return {
+    jobId: r.research.jobId, startedAt: r.research.startedAt, finishedAt: r.research.finishedAt ?? null, failed: r.research.failed ?? null, costUsd: r.research.costUsd ?? null,
+    job: job ? { status: job.status, updatedAt: job.updatedAt, resumes: job.resumes, error: job.error ?? null, input: job.input,
+      stages: job.stages.map((s) => ({ name: s.name, status: s.status, attempts: s.attempts, startedAt: s.startedAt ?? null, finishedAt: s.finishedAt ?? null, progress: s.progress ?? null, notes: s.notes.slice(-6), error: s.error ?? null })) } : null,
+  };
+}
+v2Routes.get('/staff/runs', wrap(async (_req, res) => {
+  const { listInvites } = await import('../beta.js');
+  const invites = new Map((await listInvites()).map((i) => [i.id, i.label]));
+  const runs = (await studioDocs.list<V2Run & { token?: string }>('v2-runs')).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  res.set('cache-control', 'no-store').json({ runs: runs.map((r) => {
+    const last = r.versions.at(-1);
+    return { id: r.id, createdAt: r.createdAt, updatedAt: r.updatedAt, stage: r.stage, invite: r.inviteId ? invites.get(r.inviteId) ?? r.inviteId : null,
+      business: r.candidate ? { name: r.candidate.name, address: r.candidate.address ?? null } : null,
+      research: r.research ? (r.research.failed ? 'failed' : r.research.finishedAt ? 'done' : 'running') : null,
+      versions: r.versions.length, latest: last ? { n: last.n, state: last.state, build: last.build, blocking: last.check?.blocking.length ?? 0 } : null,
+      costs: r.costs, link: r.token ? `/v2/p/${r.token}` : null };
+  }) });
+}));
+v2Routes.get('/staff/runs/:id', wrap(async (req, res) => {
+  const r = await getRun(String(req.params.id)) as (V2Run & { token?: string }) | undefined;
+  if (!r) return res.status(404).json({ error: 'No such run.' });
+  const convo = await getV2Conversation(r.from);
+  const brief = [...r.versions].reverse().find((v) => v.brief)?.brief;
+  const { getInvite } = await import('../beta.js');
+  const inv = r.inviteId ? await getInvite(r.inviteId) : undefined;
+  res.set('cache-control', 'no-store').json({
+    id: r.id, from: r.from, createdAt: r.createdAt, updatedAt: r.updatedAt, stage: r.stage, confirmedAt: r.confirmedAt ?? null,
+    invite: inv ? { label: inv.label, limits: inv.limits, charges: inv.charges.length } : null,
+    business: r.candidate ?? null, asked: r.asked ?? null, ownerFacts: r.ownerFacts, costs: r.costs, link: r.token ? `/v2/p/${r.token}` : null,
+    research: await researchState(r),
+    brief: brief ? {
+      businessKey: brief.businessKey, revision: brief.revision, builtAt: brief.builtAt, from: brief.from,
+      name: brief.identity.name.value, category: brief.identity.category.value, identityStatus: brief.identity.status, mapsUrl: brief.identity.mapsUrl,
+      website: { value: brief.websiteUrl.value, status: brief.websiteUrl.status }, branch: brief.branchScope, desiredAction: brief.desiredAction,
+      facts: Object.entries(brief.facts).map(([id, f]) => ({ id, value: shortValue(f.value), status: f.status, usable: f.usable, sources: f.sources.map((s) => `${s.type}${s.ref ? `: ${s.ref}` : ''}`).slice(0, 4), note: f.note ?? null })),
+      evidence: { count: brief.evidence.length, sample: brief.evidence.slice(0, 15).map((e) => ({ id: e.id, text: e.text.slice(0, 240), from: e.source.type === 'website' ? e.source.ref : e.source.type })) },
+      missing: brief.missing,
+      photos: brief.photos.map((p) => ({ id: p.id, source: p.source, label: p.label, cleared: p.cleared, shown: p.shown, why: p.notShownWhy ?? (p.reasons[0] ?? null), inspection: p.inspection, size: p.width && p.height ? `${p.width}x${p.height}` : null })),
+      logo: { status: brief.logoCandidate.status, usable: brief.logoCandidate.usable, note: brief.logoCandidate.note, rejected: brief.logoCandidate.rejected ?? null, url: brief.logoCandidate.url,
+        image: brief.logoCandidate.image ? { dataUri: brief.logoCandidate.image.dataUri, shape: brief.logoCandidate.image.shape, size: `${brief.logoCandidate.image.width}x${brief.logoCandidate.image.height}`, tone: brief.logoCandidate.image.tone } : null },
+      brandColours: brief.brandColours,
+    } : null,
+    versions: r.versions.map((v) => ({
+      n: v.n, at: v.at, trigger: v.trigger, state: v.state, build: v.build, error: v.error ?? null, ms: v.ms ?? null, sharedAt: v.sharedAt ?? null,
+      design: v.design ? { model: v.design.model, attempts: v.design.attempts, repairs: v.design.repairs, costUsd: v.design.costUsd, reusedFrom: v.design.reusedFrom ?? null, calls: v.design.calls } : null,
+      idea: v.code?.idea ?? null, headline: v.code?.headline ?? null, composition: v.code?.composition ?? null,
+      check: v.check ? { blocking: v.check.blocking, notes: v.check.notes, fixes: v.check.sanitized, claims: v.check.claims.length, unsupported: v.check.claims.filter((c) => !c.supported).map((c) => `${c.text.slice(0, 120)}: ${c.why ?? ''}`) } : null,
+      staffPreview: v.html ? `/api/v2/runs/${r.id}/versions/${v.n}/preview` : null,
+    })),
+    messages: convo?.messages ?? [],
+  });
 }));
