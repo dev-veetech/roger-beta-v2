@@ -144,6 +144,8 @@ export interface V2LogoImage {
   tone: string;
   /** a transparent background: the header shows through, so the tone must read on it */
   transparent: boolean;
+  /** the logo's own colours with a hue (no white, black or greys), most used first: the brand's colours */
+  colours?: string[];
   from: string;
   checkedAt: string;
 }

@@ -13,7 +13,7 @@ import { getBrief } from '../studio/jobs.js';
 import { CostCapExceeded, CostLedger } from '../studio/concepts/ai.js';
 import { buildV2Brief } from './brief.js';
 import { resolveLogo } from './logo.js';
-import { designHeroFrame, designUpdate, isFood, isTrade } from './design.js';
+import { designHeroFrame, designUpdate, isFood, isPro, isTrade } from './design.js';
 import { directionById, pickDirection } from './directions.js';
 import { brandLook, brandText } from './brand-look.js';
 /** where a page shows each fact the owner can send (a design without the binding gets a design update) */
@@ -159,9 +159,9 @@ export async function buildVersion(runId: string, n: number, opts: { render?: fa
   let look = run.brandLook;
   if (!direction && !earlierCode && !opts.recheck) {
     // the business's own brand first (its logo, looked at once): the direction is chosen among those that carry it
-    const kind = { food: isFood(v2), trade: isTrade(v2) };
+    const kind = { food: isFood(v2), trade: isTrade(v2), pro: isPro(v2) };
     look = await brandLook(v2, kind).catch(() => undefined);
-    const picked = pickDirection(kind.food, kind.trade, look?.fits);
+    const picked = pickDirection(kind.food, kind.trade, look?.fits, kind.pro);
     direction = picked;
     await updateRun(runId, (r) => { r.direction ??= picked.id; if (look) r.brandLook ??= look; });
   }

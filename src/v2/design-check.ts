@@ -19,6 +19,7 @@ import { lineContrast } from '../splash/generated-check.js';
 import { factOf, sanitizeDesign } from './compile.js';
 import { labelMismatch, pageActions } from './page.js';
 import type { V2Brief, V2Check, V2Code } from './types.js';
+import { brandColourUse } from './brand-colours.js';
 
 type Browser = Awaited<ReturnType<typeof launchBrowser>>;
 /** words that assert something checkable about a business: a claim may use one only when its evidence does */
@@ -105,6 +106,12 @@ export function designProblems(code: V2Code, b: V2Brief, o: { reused?: boolean }
     if (nums.length || contact) blocking.push(`The page's own words contain ${nums.length ? `numbers no evidence holds (${[...new Set(nums)].slice(0, 5).join(', ')})` : ''}${nums.length && contact ? ' and ' : ''}${contact ? 'a contact detail or address' : ''}: bind facts with data-fact, or cite evidence with data-claim.`);
   } else blocking.push(p);
   blocking.push(...inferenceProblems(joined, { business: { name: String(b.identity.name.value ?? ''), category: String(b.identity.category.value ?? ''), summary: all, website: null }, ownLines: [all], services: [], items: [], story: null, facts: {} } as unknown as FrontendInput));
+  // the business's own brand colours (from its logo and website): a new design must use them; another hue as a main colour is a note
+  const brandUse = brandColourUse(code.css ?? '', b);
+  if (brandUse && !brandUse.used.length) {
+    const msg = `The page does not use the business's brand colours (${brandUse.palette.join(', ')}): build the palette from them (the first as the main colour, accents from the others or their tints, neutrals freely) instead of ${brandUse.offBrand.slice(0, 4).join(', ') || 'the colours it uses now'}.`;
+    if (o.reused) notes.push(`designed before the brand colour rule: ${msg}`); else blocking.push(msg);
+  } else if (brandUse?.offBrand.length) notes.push(`colours beside the brand's: ${brandUse.offBrand.slice(0, 5).join(', ')} (brand: ${brandUse.palette.join(', ')})`);
   // structure and coverage: notes only
   if ($('h1').length !== 1) notes.push(`the page has ${$('h1').length} h1 elements (one is usual)`);
   if (!$('[data-fact="name"]').length) notes.push('the name is not bound with data-fact="name" (the wordmark)');

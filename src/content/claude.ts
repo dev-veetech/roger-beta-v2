@@ -127,6 +127,10 @@ export async function claudeJson<T>(opts: Parameters<typeof claudeJsonDetailed<T
   return r.ok ? { data: r.data, ms: r.ms } : null;
 }
 
+/** an image's media type from its first bytes (the API refuses an image labelled with the wrong type) */
+export const imageType = (b: Buffer): 'image/png' | 'image/webp' | 'image/gif' | 'image/jpeg' =>
+  b[0] === 0x89 && b[1] === 0x50 ? 'image/png' : b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP' ? 'image/webp' : b.subarray(0, 4).toString('latin1') === 'GIF8' ? 'image/gif' : 'image/jpeg';
+
 /**
  * Structured JSON about images (small JPEG thumbnails). API only: the local CLI mode runs without tools, so it
  * can't read images; callers fall back to deterministic rules. Returns null on any failure or timeout.
@@ -159,7 +163,7 @@ export async function claudeVisionJson<T>(opts: {
     const content = [
       ...opts.images.flatMap((b, i) => [
         { type: 'text' as const, text: `Photo ${i}:` },
-        { type: 'image' as const, source: { type: 'base64' as const, media_type: 'image/jpeg' as const, data: b.toString('base64') } },
+        { type: 'image' as const, source: { type: 'base64' as const, media_type: imageType(b), data: b.toString('base64') } },
       ]),
       { type: 'text' as const, text: opts.prompt },
     ];
@@ -183,7 +187,7 @@ function cliVisionJson(system: string, prompt: string, images: Buffer[], schema:
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--json-schema', JSON.stringify(schema), '--system-prompt', system, '--model', config.anthropicModel,
     '--tools', '', '--strict-mcp-config', '--setting-sources', 'project', '--no-session-persistence'];
   const content = [
-    ...images.flatMap((b, i) => [{ type: 'text', text: `Photo ${i}:` }, { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: b.toString('base64') } }]),
+    ...images.flatMap((b, i) => [{ type: 'text', text: `Photo ${i}:` }, { type: 'image', source: { type: 'base64', media_type: imageType(b), data: b.toString('base64') } }]),
     { type: 'text', text: prompt },
   ];
   return new Promise((resolve, reject) => {

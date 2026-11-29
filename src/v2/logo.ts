@@ -9,6 +9,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fetchRaw } from '../util/http.js';
 import type { V2Brief, V2LogoImage } from './types.js';
+import { colourDistance, isChromatic } from './brand-colours.js';
 
 type LogoFetcher = (url: string) => Promise<Buffer | null>;
 /** Wix serves resized copies (".../media/<file>/v1/fill/..."): its original file comes first, the copy as asked second */
@@ -44,6 +45,8 @@ export const setV2LogoFetcher = (f: LogoFetcher | null) => { fetcher = f ?? real
 
 const LOGOS = 'v2-logos';
 const FAILED_RETRY_MS = 6 * 3600_000;
+/** logos checked before this were measured shrunk, so a small coloured mark could be missed */
+const LOGO_COLOURS_SINCE = '2026-11-29T21:05:00.000Z';
 const keyOf = (url: string) => crypto.createHash('sha256').update(url).digest('hex').slice(0, 24);
 
 /** check one image as a logo: the same tests as the builder's header logo (decodable, big enough, not a photo) */
@@ -71,9 +74,27 @@ export async function vetLogo(url: string, buf: Buffer): Promise<{ image: V2Logo
     const hex = (v: number) => Math.round(v).toString(16).padStart(2, '0');
     const tone = `#${hex(top.r / top.n)}${hex(top.g / top.n)}${hex(top.b / top.n)}`;
     const aspect = trimmed.info.width / trimmed.info.height;
+    // the logo's own hues, read at its checked size (a small mark in a wide wordmark, like a coloured chevron in white
+    // letters, blurs away when shrunk): the most used colours that are not white, black or grey, each at least 1% of it
+    const full = await sharp(trimmed.data).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const hues = new Map<number, { r: number; g: number; b: number; n: number }>();
+    let solid = 0;
+    for (let i = 0; i < full.data.length; i += full.info.channels) {
+      if (full.data[i + 3] < 250) continue; // edges blend with what is behind: only the logo's solid colour counts
+      solid++;
+      const key = ((full.data[i] >> 3) << 10) | ((full.data[i + 1] >> 3) << 5) | (full.data[i + 2] >> 3);
+      const e = hues.get(key) ?? { r: 0, g: 0, b: 0, n: 0 };
+      e.r += full.data[i]; e.g += full.data[i + 1]; e.b += full.data[i + 2]; e.n++; hues.set(key, e);
+    }
+    const colours: string[] = [];
+    for (const e of [...hues.values()].sort((a, b) => b.n - a.n)) {
+      if (e.n < solid * 0.01 || colours.length >= 3) break;
+      const c = `#${hex(e.r / e.n)}${hex(e.g / e.n)}${hex(e.b / e.n)}`;
+      if (isChromatic(c) && !colours.some((o) => colourDistance(o, c) < 0.08)) colours.push(c);
+    }
     return { image: {
       dataUri: `data:image/png;base64,${trimmed.data.toString('base64')}`, width: trimmed.info.width, height: trimmed.info.height,
-      shape: aspect >= 2 ? 'wide' : aspect >= 1.15 ? 'stacked' : 'square', tone, transparent: transparentRatio > 0.05, from: url, checkedAt: new Date().toISOString(),
+      shape: aspect >= 2 ? 'wide' : aspect >= 1.15 ? 'stacked' : 'square', tone, transparent: transparentRatio > 0.05, colours, from: url, checkedAt: new Date().toISOString(),
     } };
   } catch (e) {
     return { rejected: `not a readable image (${(e as Error).message.slice(0, 60)})` };
@@ -86,7 +107,9 @@ export async function resolveLogo(c: V2Brief['logoCandidate']): Promise<V2Brief[
   if (!c.url) return { ...c, usable: false, note: 'no logo image found in the saved research: the page shows a drawn mark beside the name until the owner sends their logo' };
   const key = keyOf(c.url);
   const saved = await studioDocs.get<{ image?: V2LogoImage; rejected?: string; at: string }>(LOGOS, key).catch(() => null);
-  let got = saved && (saved.image || Date.now() - Date.parse(saved.at) < FAILED_RETRY_MS) ? saved : null;
+  // a copy checked before Roger read a logo's own colours at full size is checked again (once)
+  const current = (i: V2LogoImage) => !!i.colours && (i.colours.length > 0 || i.checkedAt >= LOGO_COLOURS_SINCE);
+  let got = saved && (saved.image ? current(saved.image) : Date.now() - Date.parse(saved.at) < FAILED_RETRY_MS) ? saved : null;
   if (!got) {
     const buf = await fetcher(c.url);
     const v = buf ? await vetLogo(c.url, buf) : { rejected: 'the logo image could not be downloaded' };

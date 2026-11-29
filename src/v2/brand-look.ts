@@ -15,14 +15,14 @@ export interface BrandLook { at: string; character: string; fits: string[]; esta
 /** tests swap the look (no vision call in a test) */
 export const brandLookDeps = { vision: claudeVisionJson, enabled: () => !process.env.NODE_TEST_CONTEXT };
 
-export async function brandLook(b: V2Brief, kind: { food: boolean; trade: boolean }): Promise<BrandLook | undefined> {
+export async function brandLook(b: V2Brief, kind: { food: boolean; trade: boolean; pro?: boolean }): Promise<BrandLook | undefined> {
   const uri = b.logoCandidate.usable ? b.logoCandidate.image?.dataUri : undefined;
   if (!uri || !brandLookDeps.enabled()) return undefined;
   const raw = Buffer.from(uri.replace(/^data:image\/\w+;base64,/, ''), 'base64');
   // shown on a mid grey, so a white or a black logo on a transparent ground can both be seen
   const img = await sharp(raw).flatten({ background: '#8a8a8a' }).extend({ top: 24, bottom: 24, left: 24, right: 24, background: '#8a8a8a' }).png().toBuffer().catch(() => null);
   if (!img) return undefined;
-  const pool = directionsFor(kind.food, kind.trade);
+  const pool = directionsFor(kind.food, kind.trade, kind.pro);
   const r = await brandLookDeps.vision<{ character: string; established: boolean; fits: string[] }>({
     system: 'You are a brand designer judging an existing small-business brand before its website is redesigned. Be concrete and brief.',
     prompt: `This is the logo of ${String(b.identity.name.value ?? 'a local business')} (${String(b.identity.category.value ?? 'a local business')}), shown on a neutral grey. Colours measured on its website: ${(b.brandColours ?? []).join(', ') || 'none'}.

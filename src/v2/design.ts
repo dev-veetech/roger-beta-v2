@@ -9,6 +9,7 @@ import { claudeVia } from '../content/claude.js';
 import { pageActions } from './page.js';
 import type { V2Brief, V2Code } from './types.js';
 import { directionText, type V2Direction } from './directions.js';
+import { brandColourText } from './brand-colours.js';
 
 export const v2Model = () => process.env.ROGER_V2_MODEL || 'claude-opus-5-5';
 /** the most one business's design may cost (the Phase 2 limit is $2) */
@@ -70,6 +71,7 @@ export function designBrief(b: V2Brief): Record<string, unknown> {
     google: { reviews_slot: !!b.placeId, rating_slot: !!b.placeId },
     links: { website: b.websiteUrl.usable ? b.websiteUrl.value : null, maps: b.identity.mapsUrl ? 'Google Maps listing (the directions action)' : null },
     brand_colours_measured_on_website: b.brandColours,
+    logo_colours: b.logoCandidate.usable ? b.logoCandidate.image?.colours ?? [] : [],
   };
 }
 
@@ -90,6 +92,17 @@ export const FOOD_NOTES = `NOTES for a food business (content, not style; the lo
 export const isTrade = (b: V2Brief) => !isFood(b) && /plumb|drain|rooter|sewer|septic|roof|gutter|siding|hvac|heating|cooling|air condition|furnace|boiler|electric|contractor|construction|builder|renovat|remodel|handyman|carpent|joiner|painter|painting|decorat|plaster|drywall|floor|tiling|tile|masonry|mason|concrete|paving|asphalt|fenc|deck|landscap|lawn|tree service|arborist|pest|exterminat|locksmith|garage door|window|glazier|insulation|solar|pool service|water heater|waterproof|restoration|pressure wash|cleaning service|junk|mover|moving/i
   .test(`${b.identity.category.value ?? ''} ${b.identity.name.value ?? ''}`);
 
+/** words of a professional, technology or business-services firm: in its category, or (Google often files such a firm
+ *  under a vague category like "Association / Organization") at least two of them in its name and its website's words */
+const PRO_CATEGORY = /consult|advis|software|\bIT\b|information technology|computer|tech(nology)? (company|firm|services)|web ?design|digital|agency|marketing|advertis|branding|account|bookkeep|\btax\b|audit|financ|invest|insurance|wealth|bank|legal|law firm|lawyer|attorney|solicitor|notary|architect|engineer|recruit|staffing|employment agency|outsourc|\bBPO\b|cyber|corporate office|business (management|center|services)|management/i;
+const PRO_WORDS = /\b(consult\w*|advisory|technolog\w*|software|saas|managed services|it services|digital|agency|marketing|accountan\w*|accounting|bookkeeping|financ\w*|investment|insurance|legal|law firm|attorneys?|lawyers?|architects?|engineering|recruit\w*|staffing|outsourc\w*|cyber\w*|cloud|analytics|data|transformation|enterprise|b2b|strategy|strategic|operations|compliance|governance|clients?|solutions)\b/gi;
+export const isPro = (b: V2Brief) => {
+  if (isFood(b) || isTrade(b)) return false;
+  if (PRO_CATEGORY.test(String(b.identity.category.value ?? ''))) return true;
+  const text = [b.identity.name.value, ...b.evidence.slice(0, 40).map((e) => e.text)].join(' ');
+  return new Set((text.match(PRO_WORDS) ?? []).map((w) => w.toLowerCase().replace(/s$/, ''))).size >= 3;
+};
+
 /** what a trade page must get right: content rules only (the look comes from the design direction) */
 export const TRADE_NOTES = `NOTES for a trade or home-service business (content, not style; the look comes from the design direction):
 - Help in the first screen: the phone as a clear tap-to-call action when calling is the main action, with the city or area served and the rating near the headline when the brief has them (bound to their facts). Never invent a licence, insurance, guarantee, year, response time, price, "24/7" or "emergency" claim: only what the brief states.
@@ -100,7 +113,7 @@ export const TRADE_NOTES = `NOTES for a trade or home-service business (content,
 export const kindNotes = (b: V2Brief) => isFood(b) ? FOOD_NOTES : isTrade(b) ? TRADE_NOTES : '';
 
 /** the brief, the business's kind notes and its design direction, as every design call sends them */
-const briefBlock = (b: V2Brief, direction?: V2Direction, brand?: string) => `BRIEF (data):\n${JSON.stringify(designBrief(b), null, 1)}${kindNotes(b) ? `\n\n${kindNotes(b)}` : ''}${brand ? `\n\n${brand}` : ''}${direction ? `\n\n${directionText(direction)}` : ''}`;
+const briefBlock = (b: V2Brief, direction?: V2Direction, brand?: string) => `BRIEF (data):\n${JSON.stringify(designBrief(b), null, 1)}${kindNotes(b) ? `\n\n${kindNotes(b)}` : ''}${brand ? `\n\n${brand}` : ''}${brandColourText(b) ? `\n\n${brandColourText(b)}` : ''}${direction ? `\n\n${directionText(direction)}` : ''}`;
 const asDesigned = (prev: V2Code) => `THE PAGE AS DESIGNED (JSON):\n${JSON.stringify({ idea: prev.idea, headline: prev.headline, composition: prev.composition, html: prev.html, css: prev.css, fonts: prev.fonts, heroShots: prev.heroShots ?? [] })}`;
 
 /** the owner sent new details: the page Claude designed earlier, edited to show them in its own style (one call) */

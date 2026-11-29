@@ -21,7 +21,12 @@ const GENERIC_FONTS = new Set([
   'font awesome 6 free', 'dashicons', 'icomoon', 'eicons', 'var(--font)', 'unset',
 ]);
 
+/** WordPress puts its built-in palette (vivid cyan blue, pale pink, luminous orange...) and gradients on every site,
+ *  used or not: they say nothing about the business's brand */
+const WP_PRESETS = /--wp--preset--(?:color|gradient|duotone)--[\w-]+\s*:[^;}]*[;}]?/gi;
+
 export function colorsFromCss(css: string, into: Map<string, number>, weight = 1) {
+  css = css.replace(WP_PRESETS, '');
   const re = /(--[\w-]*(?:primary|brand|main|accent|theme)[\w-]*\s*:\s*)?(#[0-9a-f]{3,8}\b|rgba?\([^)]+\))/gi;
   let m: RegExpExecArray | null;
   while ((m = re.exec(css))) {
@@ -42,6 +47,31 @@ export function fontsFromCss(css: string, into: Map<string, number>) {
   }
 }
 
+/**
+ * An inline <svg> as a standalone image: its own drawing only (shapes, paths, gradients, text), with the SVG namespace a
+ * file needs, and nothing that runs or reaches out (scripts, event handlers, external references, foreignObject). An
+ * <svg> that only points at a sprite (<use>), draws nothing, or is very large is not taken.
+ */
+export function inlineSvgUri($: cheerio.CheerioAPI, el: any): string | undefined {
+  const svg = $(el).clone();
+  if (svg.find('use, image, foreignObject, script').length) return undefined;
+  if (!svg.find('path, polygon, rect, circle, ellipse, polyline, line, text').length) return undefined;
+  svg.find('*').addBack().each((_i, n: any) => {
+    for (const a of Object.keys(n.attribs ?? {})) if (/^on/i.test(a) || /^(class|aria-|role$|focusable$|data-)/i.test(a) || /href$/i.test(a) || /url\(\s*['"]?(?!#)/i.test(n.attribs[a])) $(n).removeAttr(a);
+  });
+  svg.attr('xmlns', 'http://www.w3.org/2000/svg');
+  const vb = (svg.attr('viewbox') ?? svg.attr('viewBox'))?.split(/[\s,]+/).map(Number);
+  if (vb?.length === 4 && vb.every(Number.isFinite)) {
+    svg.removeAttr('viewbox').attr('viewBox', vb.join(' '));
+    // a drawing sized only by its stylesheet: its own proportions, at a size an image reader can render crisply
+    if (!svg.attr('width') || /%|em|var/.test(svg.attr('width')!)) svg.attr('width', String(Math.round(600 * (vb[2] / Math.max(vb[3], 1))))).attr('height', '600');
+  } else if (!svg.attr('width') || !svg.attr('height')) return undefined;
+  // cheerio keeps attribute names in lower case (viewbox): a file needs them in SVG's own case
+  const markup = $.html(svg).replace(/\bviewbox=/g, 'viewBox=').replace(/\bpreserveaspectratio=/g, 'preserveAspectRatio=').replace(/\bgradientunits=/g, 'gradientUnits=').replace(/\bgradienttransform=/g, 'gradientTransform=').replace(/\blineargradient\b/g, 'linearGradient').replace(/\bradialgradient\b/g, 'radialGradient').replace(/\bclippath\b/g, 'clipPath').replace(/\bclippathunits=/g, 'clipPathUnits=');
+  if (markup.length > 150_000) return undefined;
+  return `data:image/svg+xml;base64,${Buffer.from(markup).toString('base64')}`;
+}
+
 /** Pictures on a page that could be its logo, best first: a logo in the header, JSON-LD, touch icons, favicons, og:image. */
 export function logoCandidatesOf($: cheerio.CheerioAPI, baseUrl: string): WebsiteScan['logoCandidates'] {
   const abs = (h?: string) => {
@@ -50,12 +80,29 @@ export function logoCandidatesOf($: cheerio.CheerioAPI, baseUrl: string): Websit
   };
   const cands: WebsiteScan['logoCandidates'] = [];
   const isLogo = (el: any) => /logo|brand/i.test([$(el).attr('src'), $(el).attr('alt'), $(el).attr('class'), $(el).attr('id'), $(el).parent().attr('class'), $(el).parent().attr('id')].join(' '));
+  // the site's own header bar, not a hero section that a theme happens to mark up as <header> (its big picture is not a logo)
+  const BANNER = /hero|banner|masthead|jumbotron|slider|carousel|cover|splash|intro/i;
+  const inSiteHeader = (el: any) => $(el).closest('header, nav, .header, #header, .navbar, .site-header').toArray()
+    .some((h: any) => !BANNER.test(`${$(h).attr('class') ?? ''} ${$(h).attr('id') ?? ''}`)) && !$(el).closest('[class*="hero"], [id*="hero"], [class*="banner"]').length;
   $('img').each((i, el) => {
     const src = abs($(el).attr('src') || $(el).attr('data-src') || $(el).attr('data-lazy-src'));
     if (!src || src.startsWith('data:image/gif')) return;
-    const inHeader = $(el).closest('header, nav, .header, #header, .navbar, .site-header').length > 0;
+    const inHeader = inSiteHeader(el);
     if (isLogo(el)) cands.push({ url: src, score: inHeader ? 10 : 7, reason: inHeader ? 'logo <img> in header' : 'logo <img>' });
-    else if (inHeader && i < 5) cands.push({ url: src, score: 4, reason: 'first image in header' });
+    else if (inHeader && i < 5 && !/hero|visual|banner|background|[-_]bg\b/i.test(`${src} ${$(el).attr('class') ?? ''}`)) cands.push({ url: src, score: 4, reason: 'first image in header' });
+  });
+  // a logo drawn in the page itself (an inline <svg> named as the logo, or the home link's drawing in the header bar):
+  // kept as a standalone SVG data URI, so it is checked and placed like any downloaded logo
+  const inlineSeen = new Set<string>();
+  $('svg').each((_, el) => {
+    const named = /logo|brand/i.test([$(el).attr('class'), $(el).attr('id'), $(el).attr('aria-label'), $(el).parent().attr('class'), $(el).parent().attr('id'), $(el).parent().attr('aria-label')].join(' '));
+    const homeLink = $(el).closest('a').filter((_i, a) => { const h = $(a).attr('href') ?? ''; return h === '/' || /home/i.test($(a).attr('aria-label') ?? '') || (() => { try { return new URL(h, baseUrl).pathname === '/' && new URL(h, baseUrl).host === new URL(baseUrl).host; } catch { return false; } })(); }).length > 0;
+    const inHeader = inSiteHeader(el);
+    if (!named && !(homeLink && inHeader)) return;
+    const uri = inlineSvgUri($, el);
+    if (!uri || inlineSeen.has(uri)) return;
+    inlineSeen.add(uri);
+    cands.push({ url: uri, score: inHeader ? 9 : 6.5, reason: inHeader ? 'logo drawn in the page header (inline SVG)' : 'logo drawn in the page (inline SVG)' });
   });
   $('script[type="application/ld+json"]').each((_, el) => {
     const m = $(el).text().match(/"logo"\s*:\s*(?:\{[^}]*"url"\s*:\s*)?"([^"]+)"/);

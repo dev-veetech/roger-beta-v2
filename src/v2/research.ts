@@ -24,10 +24,19 @@ const calls: { at: number; costUsd: number }[] = [];
 onClaudeCall((c) => { if (c.costUsd) { calls.push({ at: Date.parse(c.at), costUsd: c.costUsd }); if (calls.length > 5000) calls.splice(0, 1000); } });
 const spentBetween = (a: string, b: string) => calls.filter((c) => c.at >= Date.parse(a) && c.at <= Date.parse(b)).reduce((s, c) => s + c.costUsd, 0);
 
-/** whether Roger already holds research for this business (the first design can start at once) */
+/** research captured before this is read again when a new conversation starts for the business: until then Roger missed
+ *  logos drawn in the page (inline SVG), could take a hero picture for the logo, and counted WordPress's built-in palette
+ *  as brand colours */
+export const V2_RESEARCH_SINCE = '2026-11-30T12:00:00.000Z';
+/** whether Roger already holds current research for this business (the first design can start at once) */
 export async function hasResearch(businessKey: string): Promise<boolean> {
-  return !!(await v2ResearchDeps.getBrief(businessKey).catch(() => ({ brief: undefined }))).brief;
+  const brief = (await v2ResearchDeps.getBrief(businessKey).catch(() => ({ brief: undefined }))).brief;
+  if (!brief) return false;
+  if (!brief.capturedAt || brief.capturedAt >= V2_RESEARCH_SINCE || process.env.NODE_TEST_CONTEXT) return true;
+  // read again once since then (research whose content came out the same keeps its earlier brief and date)
+  return !!(await studioDocs.get(REFRESHED, businessKey).catch(() => null));
 }
+const REFRESHED = 'v2-research-refreshed';
 
 /** what a charge on an invite has cost: a V2 run's research and designs from the run itself (undefined while running) */
 export async function v2ChargeCost(c: BetaCharge): Promise<number | undefined> {
@@ -54,6 +63,7 @@ export const limitText = (problem: string) => /still being made/.test(problem)
 /** start the research of the confirmed business (the run moves to 'researching') */
 export async function startResearch(run: V2Run): Promise<void> {
   const job = await v2ResearchDeps.startStudioJob({ google: run.candidate!.placeId });
+  await studioDocs.put(REFRESHED, run.candidate!.businessKey, { at: now(), jobId: job.id }).catch(() => undefined);
   await updateRun(run.id, (r) => { r.stage = 'researching'; r.research = { jobId: job.id, startedAt: now() }; });
 }
 
