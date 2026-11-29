@@ -211,6 +211,17 @@ v2Routes.get('/staff/runs', wrap(async (_req, res) => {
       costs: r.costs, link: r.token ? `/v2/p/${r.token}` : null };
   }) });
 }));
+/** staff: delete a conversation for good, with its business's research once no other conversation uses it
+ *  (scope=business: every conversation for that business too). Cannot be undone. */
+v2Routes.delete('/staff/runs/:id', wrap(async (req, res) => {
+  const id = String(req.params.id);
+  if (!RUN_ID.test(id)) return res.status(404).json({ error: 'No such conversation.' });
+  const { deleteV2Conversation } = await import('./delete.js');
+  const r = await deleteV2Conversation(id, { scope: req.query.scope === 'business' ? 'business' : 'conversation' });
+  if (!r.ok) return res.status(r.status).json({ error: r.error });
+  console.log(`[v2] staff deleted ${r.report.runs.join(', ')}: research ${r.report.research}, ${r.report.records} records`);
+  res.json(r.report);
+}));
 v2Routes.get('/staff/runs/:id', wrap(async (req, res) => {
   const r = await getRun(String(req.params.id)) as (V2Run & { token?: string }) | undefined;
   if (!r) return res.status(404).json({ error: 'No such run.' });
@@ -221,7 +232,7 @@ v2Routes.get('/staff/runs/:id', wrap(async (req, res) => {
   res.set('cache-control', 'no-store').json({
     id: r.id, from: r.from, createdAt: r.createdAt, updatedAt: r.updatedAt, stage: r.stage, confirmedAt: r.confirmedAt ?? null,
     invite: inv ? { label: inv.label, limits: inv.limits, charges: inv.charges.length } : null,
-    business: r.candidate ?? null, asked: r.asked ?? null, ownerFacts: r.ownerFacts, costs: r.costs, link: r.token ? `/v2/p/${r.token}` : null,
+    business: r.candidate ?? null, othersForBusiness: r.candidate ? (await studioDocs.list<V2Run>('v2-runs')).filter((x) => x.id !== r.id && x.candidate?.businessKey === r.candidate!.businessKey).length : 0, asked: r.asked ?? null, ownerFacts: r.ownerFacts, costs: r.costs, link: r.token ? `/v2/p/${r.token}` : null,
     research: await researchState(r),
     brief: brief ? {
       businessKey: brief.businessKey, revision: brief.revision, builtAt: brief.builtAt, from: brief.from,

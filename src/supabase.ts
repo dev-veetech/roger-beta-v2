@@ -117,6 +117,12 @@ export async function sbListDocs(col: string): Promise<string[]> {
   return order.map((id) => docs.get(id)!.doc);
 }
 
+/** every document of a collection with its id (the same cached read as sbListDocs) */
+export async function sbListEntries(col: string): Promise<[string, string][]> {
+  await sbListDocs(col);
+  const held = listCache.get(col)!;
+  return held.order.map((id) => [id, held.docs.get(id)!.doc]);
+}
 export async function sbDelDoc(col: string, id: string): Promise<void> {
   await call(`/rest/v1/${TABLE}?collection=eq.${encodeURIComponent(col)}&id=eq.${encodeURIComponent(id)}`, { method: 'DELETE', headers: { prefer: 'return=minimal' } });
 }

@@ -8,6 +8,7 @@ const dur = (a, b) => (a && b ? `${Math.round((Date.parse(b) - Date.parse(a)) / 
 const usd = (n) => (typeof n === 'number' ? `$${n.toFixed(3)}` : '—');
 const STAGE = { start: 'started', choose: 'choosing the business', confirm: 'confirming the business', researching: 'researching', building: 'designing', asking: 'preview sent · question asked', review: 'preview sent', held: 'held for staff' };
 let selected = new URLSearchParams(location.search).get('run') || '';
+let afterDelete = false; // the 'deleted' note stays until staff choose another conversation
 
 async function getJson(url) {
   const r = await fetch(url, { cache: 'no-store' });
@@ -24,7 +25,7 @@ async function loadList() {
       <span class="stage ${esc(r.stage)}">${esc(STAGE[r.stage] || r.stage)}</span>
       <span class="meta">${r.versions ? `${r.versions} version(s)` : 'no version yet'}${r.research ? ` · research ${esc(r.research)}` : ''} · AI ${usd(r.costs?.aiUsd)} · ${esc(ago(r.updatedAt))}${r.invite ? ` · invite: ${esc(r.invite)}` : ''}</span></button>`).join('');
     for (const b of document.querySelectorAll('.run')) b.addEventListener('click', () => { selected = b.dataset.id; history.replaceState(null, '', `?run=${selected}`); loadList(); loadDetail(); });
-    if (!selected && runs[0]) { selected = runs[0].id; loadDetail(); }
+    if (!selected && runs[0] && !afterDelete) { selected = runs[0].id; loadDetail(); }
   } catch (e) { $('#status').textContent = `Could not load V2 conversations: ${e.message}`; }
 }
 
@@ -83,7 +84,7 @@ async function loadDetail() {
   try {
     const d = await getJson(`/api/v2/staff/runs/${encodeURIComponent(selected)}`);
     $('#detail').innerHTML = `
-    <section class="card"><h2>${esc(d.business?.name || '(no business chosen yet)')}</h2>
+    <section class="card"><div class="card-head"><h2>${esc(d.business?.name || '(no business chosen yet)')}</h2><button type="button" class="danger" id="del-open">Delete…</button></div>
       <p><span class="stage ${esc(d.stage)}">${esc(STAGE[d.stage] || d.stage)}</span> ${d.business?.address ? esc(d.business.address) : ''}</p>
       <table class="kv">
         <tr><th>Customer's link</th><td>${d.link ? `<a href="${esc(d.link)}" target="_blank" rel="noopener">${esc(location.origin + d.link)}</a>` : '<span class="meta">not sent yet</span>'}</td></tr>
@@ -97,7 +98,44 @@ async function loadDetail() {
     ${versionsCard(d)}
     ${dataCard(d.brief)}
     <section class="card"><h2>The chat</h2><div class="chat">${d.messages.map((m) => `<div class="msg ${m.dir}">${m.url ? `Link: ${esc(m.title || m.url)}${m.subtitle ? `\n${esc(m.subtitle)}` : ''}` : esc(m.text)}<span class="t">${esc(when(m.at))}</span></div>`).join('')}</div></section>`;
+    $('#del-open').addEventListener('click', () => openDelete(d));
   } catch (e) { $('#detail').innerHTML = `<div class="empty">Could not load this conversation: ${esc(e.message)}</div>`; }
+}
+
+// ── delete a conversation for good (and its business's research once nothing else uses it) ──
+function openDelete(d) {
+  const dlg = $('#del'), name = d.business?.name || 'this conversation', others = d.othersForBusiness || 0;
+  const research = d.business ? (others
+    ? `<li>The research for ${esc(name)} is <b>kept</b>: ${others} other conversation${others === 1 ? '' : 's'} still use${others === 1 ? 's' : ''} it. Choose “Delete all” to remove ${others === 1 ? 'it' : 'them'} and the research too.</li>`
+    : `<li>All of Roger's research for ${esc(name)}: the website pages it read, photos it labelled, its logo copy, briefs and notes. A new conversation for this business researches it from scratch.</li>`) : '';
+  dlg.innerHTML = `<h2 id="del-h">Delete “${esc(name)}”?</h2>
+    <p>This permanently removes, from the database:</p>
+    <ul><li>The conversation and its chat</li><li>Every version Roger made, with its checks and costs</li><li>The customer's preview link (it stops working)</li><li>Any AI hero images made for it</li>${research}</ul>
+    <p class="warnline">This cannot be undone.</p>
+    <p class="err" id="del-err" role="alert" hidden></p>
+    <div class="actions"><button type="button" class="plain" id="del-cancel">Cancel</button>
+      ${others ? `<button type="button" class="danger" data-scope="conversation">Delete this conversation only</button><button type="button" class="danger solid" data-scope="business">Delete all ${others + 1} and the research</button>`
+        : `<button type="button" class="danger solid" data-scope="conversation">Delete permanently</button>`}</div>`;
+  dlg.querySelector('#del-cancel').addEventListener('click', () => dlg.close());
+  for (const b of dlg.querySelectorAll('[data-scope]')) b.addEventListener('click', async () => {
+    for (const x of dlg.querySelectorAll('button')) x.disabled = true;
+    b.textContent = 'Deleting…';
+    try {
+      const r = await fetch(`/api/v2/staff/runs/${encodeURIComponent(d.id)}?scope=${b.dataset.scope}`, { method: 'DELETE' });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      dlg.close();
+      selected = ''; afterDelete = true; history.replaceState(null, '', location.pathname);
+      $('#detail').innerHTML = `<div class="empty">Deleted ${esc(name)}${j.runs?.length > 1 ? ` (${j.runs.length} conversations)` : ''}. ${j.research === 'deleted' ? 'Its research was deleted too.' : j.research === 'kept' ? 'Its research was kept for the other conversations.' : ''}</div>`;
+      loadList();
+    } catch (e) {
+      const err = dlg.querySelector('#del-err'); err.textContent = `Not deleted: ${e.message}`; err.hidden = false;
+      for (const x of dlg.querySelectorAll('button')) x.disabled = false;
+      b.textContent = b.dataset.scope === 'business' ? `Delete all ${others + 1} and the research` : others ? 'Delete this conversation only' : 'Delete permanently';
+    }
+  });
+  dlg.showModal();
+  dlg.querySelector('#del-cancel').focus();
 }
 
 loadList(); if (selected) loadDetail();

@@ -22,6 +22,16 @@ table.kv th{color:var(--muted);font-weight:600;white-space:nowrap}
 .steps{list-style:none;padding:0;margin:0;font-size:13px}.steps li{padding:4px 0;border-top:1px solid var(--line)}
 .logo-img{max-height:56px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px}
 .empty{color:var(--muted);padding:30px;text-align:center}
+.card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+button.danger{background:#fff;color:var(--bad);border-color:var(--bad);min-height:36px;padding:6px 14px;font-size:13px}
+button.danger:hover,button.danger:focus-visible{background:var(--badbg)}
+button.danger.solid{background:var(--bad);color:#fff}button.danger.solid:hover,button.danger.solid:focus-visible{background:#991B1B}
+button.plain{background:#fff;color:var(--ink-2);border-color:var(--line-2)}
+dialog.confirm{border:1px solid var(--line);border-radius:var(--r);padding:22px;max-width:520px;width:calc(100% - 32px);box-shadow:var(--shadow);color:var(--ink)}
+dialog.confirm::backdrop{background:rgba(15,23,42,.45)}
+dialog.confirm h2{margin:0 0 8px;font-size:18px}dialog.confirm ul{margin:8px 0 12px;padding-left:20px;font-size:14px}dialog.confirm li{margin:3px 0}
+dialog.confirm .actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:16px}
+dialog.confirm .warnline{color:var(--bad);font-weight:600;font-size:14px}
 </style></head>
 <body>
 <header class="top">
@@ -34,4 +44,5 @@ table.kv th{color:var(--muted);font-weight:600;white-space:nowrap}
 <p id="status" aria-live="polite">Loading…</p>
 <div class="v2-wrap"><div class="runs" id="runs"></div><div class="detail" id="detail"><div class="empty">Choose a conversation.</div></div></div>
 </main>
+<dialog class="confirm" id="del" aria-labelledby="del-h"></dialog>
 <script src="/app/v2.js" defer></script><script src="/app/version.js" defer></script></body></html>

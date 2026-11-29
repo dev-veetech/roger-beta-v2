@@ -31,7 +31,7 @@ const now = () => new Date().toISOString();
 export const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 export const getRun = (id: string) => studioDocs.get<V2Run>('v2-runs', id);
 export const getV2Conversation = (from: string) => studioDocs.get<V2Conversation>('v2-conversations', convoId(from));
-const convoId = (from: string) => `c_${sha(from).slice(0, 32)}`;
+export const convoId = (from: string) => `c_${sha(from).slice(0, 32)}`;
 
 /** a change to a run, made by one process at a time */
 export async function updateRun(id: string, fn: (r: V2Run) => void | Promise<void>): Promise<V2Run> {

@@ -197,6 +197,15 @@ const docs = {
     if (remote) { await remote.delDoc(col, id); return; }
     fs.rmSync(this.file(col, id), { force: true });
   },
+  /** every document with its id */
+  async entries<T>(col: Collection): Promise<[string, T][]> {
+    if (remote) return (await remote.listEntries(col)).map(([id, v]) => [id, JSON.parse(v) as T]);
+    const dir = path.join(config.dirs.data, col);
+    if (!fs.existsSync(dir)) return [];
+    return fs.readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => {
+      try { return [f.slice(0, -5), JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')) as T] as [string, T]; } catch { return undefined; }
+    }).filter(Boolean) as [string, T][];
+  },
   async list<T>(col: Collection): Promise<T[]> {
     if (remote) return (await remote.listDocs(col)).map((v) => JSON.parse(v) as T);
     const dir = path.join(config.dirs.data, col);
@@ -249,6 +258,8 @@ export const studioDocs = {
   create: (col: StudioCollection, id: string, data: unknown) => { if (!studioId(id)) throw new Error(`Bad studio document id: ${id}`); return docs.create(col, id, data); },
   del: (col: StudioCollection, id: string) => docs.del(col, id),
   list: <T>(col: StudioCollection) => docs.list<T>(col),
+  /** every document with its id */
+  entries: <T>(col: StudioCollection) => docs.entries<T>(col),
 };
 
 export async function saveBuild(rec: BuildRecord) {

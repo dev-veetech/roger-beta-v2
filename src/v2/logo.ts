@@ -47,7 +47,7 @@ const LOGOS = 'v2-logos';
 const FAILED_RETRY_MS = 6 * 3600_000;
 /** logos checked before this were measured shrunk, so a small coloured mark could be missed */
 const LOGO_COLOURS_SINCE = '2026-11-29T21:05:00.000Z';
-const keyOf = (url: string) => crypto.createHash('sha256').update(url).digest('hex').slice(0, 24);
+export const logoKeyOf = (url: string) => crypto.createHash('sha256').update(url).digest('hex').slice(0, 24);
 
 /** check one image as a logo: the same tests as the builder's header logo (decodable, big enough, not a photo) */
 export async function vetLogo(url: string, buf: Buffer): Promise<{ image: V2LogoImage } | { rejected: string }> {
@@ -105,7 +105,7 @@ export async function vetLogo(url: string, buf: Buffer): Promise<{ image: V2Logo
  *  nothing), or the reason it did not (the page then shows a drawn mark) */
 export async function resolveLogo(c: V2Brief['logoCandidate']): Promise<V2Brief['logoCandidate']> {
   if (!c.url) return { ...c, usable: false, note: 'no logo image found in the saved research: the page shows a drawn mark beside the name until the owner sends their logo' };
-  const key = keyOf(c.url);
+  const key = logoKeyOf(c.url);
   const saved = await studioDocs.get<{ image?: V2LogoImage; rejected?: string; at: string }>(LOGOS, key).catch(() => null);
   // a copy checked before Roger read a logo's own colours at full size is checked again (once)
   const current = (i: V2LogoImage) => !!i.colours && (i.colours.length > 0 || i.checkedAt >= LOGO_COLOURS_SINCE);

@@ -1,5 +1,5 @@
 import { kv, kvEnabled } from './kv.js';
-import { sbCreateDoc, sbDelDoc, sbDelFiles, sbGetDoc, sbGetFile, sbListDocs, sbListFiles, sbPutDoc, sbPutFile, supabaseEnabled } from './supabase.js';
+import { sbCreateDoc, sbDelDoc, sbDelFiles, sbGetDoc, sbGetFile, sbListDocs, sbListEntries, sbListFiles, sbPutDoc, sbPutFile, supabaseEnabled } from './supabase.js';
 
 /**
  * Lasting storage for when the local disk doesn't last (Vercel): Supabase if configured, else Upstash Redis,
@@ -10,6 +10,8 @@ export interface Remote {
   getDoc(col: string, id: string): Promise<string | null>;
   putDoc(col: string, id: string, json: string): Promise<void>;
   listDocs(col: string): Promise<string[]>;
+  /** every document with its id */
+  listEntries(col: string): Promise<[string, string][]>;
   delDoc(col: string, id: string): Promise<void>;
   /** create only if absent (atomic where the store allows it): true when this call created it */
   createDoc(col: string, id: string, json: string): Promise<boolean>;
@@ -25,6 +27,7 @@ const supabase: Remote = {
   getDoc: sbGetDoc,
   putDoc: sbPutDoc,
   listDocs: sbListDocs,
+  listEntries: sbListEntries,
   delDoc: sbDelDoc,
   createDoc: sbCreateDoc,
   putFile: sbPutFile,
@@ -39,6 +42,7 @@ const redis: Remote = {
   getDoc: (col, id) => kv.get(`${col}:${id}`),
   putDoc: async (col, id, json) => { await kv.set(`${col}:${id}`, json); },
   listDocs: async (col) => (await kv.mget(await kv.keys(`${col}:`))).filter(Boolean) as string[],
+  listEntries: async (col) => { const keys = await kv.keys(`${col}:`); const vals = await kv.mget(keys); return keys.map((k, i) => [k.slice(col.length + 1), vals[i]] as [string, string | null]).filter((e): e is [string, string] => !!e[1]); },
   delDoc: async (col, id) => { await kv.del(`${col}:${id}`); },
   // (Redis here has no set-if-absent: a read then a write; claims are atomic only on Supabase or the local disk)
   createDoc: async (col, id, json) => { if (await kv.get(`${col}:${id}`)) return false; await kv.set(`${col}:${id}`, json); return true; },
@@ -61,7 +65,7 @@ const namespaced = (r: Remote, n: string): Remote => {
   const c = (col: string) => `${n}:${col}`, f = (p: string) => `${n}/${p}`;
   return {
     name: r.name,
-    getDoc: (col, id) => r.getDoc(c(col), id), putDoc: (col, id, j) => r.putDoc(c(col), id, j), listDocs: (col) => r.listDocs(c(col)),
+    getDoc: (col, id) => r.getDoc(c(col), id), putDoc: (col, id, j) => r.putDoc(c(col), id, j), listDocs: (col) => r.listDocs(c(col)), listEntries: (col) => r.listEntries(c(col)),
     delDoc: (col, id) => r.delDoc(c(col), id), createDoc: (col, id, j) => r.createDoc(c(col), id, j),
     putFile: (p, d, t) => r.putFile(f(p), d, t), getFile: (p) => r.getFile(f(p)),
     listFiles: async (prefix) => (await r.listFiles(f(prefix))).map((p) => p.slice(n.length + 1)), delFiles: (ps) => r.delFiles(ps.map(f)),
