@@ -7,7 +7,8 @@
 import { aiJson, apiTransport, cliTransport, type AiTransport, type CostLedger } from '../studio/concepts/ai.js';
 import { claudeVia } from '../content/claude.js';
 import { pageActions } from './page.js';
-import type { V2Brief, V2Code } from './types.js';
+import type { V2Brief, V2Code, V2CreativeBrief } from './types.js';
+import { creativeText } from './creative.js';
 import { directionText, type V2Direction } from './directions.js';
 import { brandColourText } from './brand-colours.js';
 
@@ -109,18 +110,25 @@ export const TRADE_NOTES = `NOTES for a trade or home-service business (content,
 - When the brief has the services, bind them with data-fact-list="services" under a clear heading (Roger draws them as icon cards in the direction's style). With no services in the brief, describe the work only as the evidence says it.
 - The business's own job photos, captioned only from the brief's photo labels. Any numbered markers are drawn by CSS counters, never typed into the HTML (the page's own words hold no numbers).`;
 
+/** what a professional, technology or business-services page must get right: content rules only */
+export const PRO_NOTES = `NOTES for a professional, technology or business-services firm (content, not style; the look comes from the design direction):
+- Name the practices or services as the brief gives them; bind a list of them with data-fact-list="services" when the brief has it, otherwise as written in the evidence.
+- Never invent clients, results, percentages, years, team sizes, certifications or case outcomes: only what the brief's evidence states, cited with data-claim.
+- Any numbered markers (01, 02...) are drawn by CSS counters, never typed into the HTML (the page's own words hold no numbers).
+- Job listings, blog posts and news on the website are not the firm's offer: they are no reason for a section of their own.`;
+
 /** the content notes for this business's kind, if any */
-export const kindNotes = (b: V2Brief) => isFood(b) ? FOOD_NOTES : isTrade(b) ? TRADE_NOTES : '';
+export const kindNotes = (b: V2Brief) => isFood(b) ? FOOD_NOTES : isTrade(b) ? TRADE_NOTES : isPro(b) ? PRO_NOTES : '';
 
 /** the brief, the business's kind notes and its design direction, as every design call sends them */
-const briefBlock = (b: V2Brief, direction?: V2Direction, brand?: string) => `BRIEF (data):\n${JSON.stringify(designBrief(b), null, 1)}${kindNotes(b) ? `\n\n${kindNotes(b)}` : ''}${brand ? `\n\n${brand}` : ''}${brandColourText(b) ? `\n\n${brandColourText(b)}` : ''}${direction ? `\n\n${directionText(direction)}` : ''}`;
+const briefBlock = (b: V2Brief, direction?: V2Direction, brand?: string, creative?: V2CreativeBrief) => `BRIEF (data):\n${JSON.stringify(designBrief(b), null, 1)}${kindNotes(b) ? `\n\n${kindNotes(b)}` : ''}${brand ? `\n\n${brand}` : ''}${brandColourText(b) ? `\n\n${brandColourText(b)}` : ''}${creative ? `\n\n${creativeText(creative)}` : ''}${direction ? `\n\n${directionText(direction)}` : ''}`;
 const asDesigned = (prev: V2Code) => `THE PAGE AS DESIGNED (JSON):\n${JSON.stringify({ idea: prev.idea, headline: prev.headline, composition: prev.composition, html: prev.html, css: prev.css, fonts: prev.fonts, heroShots: prev.heroShots ?? [] })}`;
 
 /** the owner sent new details: the page Claude designed earlier, edited to show them in its own style (one call) */
-export async function designUpdate(prev: V2Code, b: V2Brief, fields: string[], o: { transport: AiTransport; ledger: CostLedger; validate: (c: V2Code) => string[]; direction?: V2Direction; brand?: string }) {
+export async function designUpdate(prev: V2Code, b: V2Brief, fields: string[], o: { transport: AiTransport; ledger: CostLedger; validate: (c: V2Code) => string[]; direction?: V2Direction; brand?: string; creative?: V2CreativeBrief }) {
   const prompt = `The owner of this business has sent new details for their page: ${fields.join(', ')} (in the brief's facts, from the owner). Below is the page you designed earlier. Return the complete page JSON (heroShots included) with each new detail added in this page's own style: a place in an existing section, or one new section that belongs with the others, bound like every other fact (data-fact / data-fact-list for text and lists, data-action for a link). Keep everything else as it is: layout, colours, type, hero, sections, motion marks and wording.
 
-${briefBlock(b, o.direction, o.brand)}
+${briefBlock(b, o.direction, o.brand, o.creative)}
 
 ${asDesigned(prev)}`;
   return aiJson<V2Code>({ stage: 'v2:design-update', system: V2_DESIGN_PROMPT, output: 'json', schema: V2_DESIGN_SCHEMA, maxOutputTokens: 20_000, prompt },
@@ -129,10 +137,10 @@ ${asDesigned(prev)}`;
 
 /** AI hero photos are ready for a page whose hero has no photo frame: Claude gives its hero one, in the page's own style
  *  (one call); the photos are described to it, never sent */
-export async function designHeroFrame(prev: V2Code, b: V2Brief, photos: string[], o: { transport: AiTransport; ledger: CostLedger; validate: (c: V2Code) => string[]; direction?: V2Direction; brand?: string }) {
+export async function designHeroFrame(prev: V2Code, b: V2Brief, photos: string[], o: { transport: AiTransport; ledger: CostLedger; validate: (c: V2Code) => string[]; direction?: V2Direction; brand?: string; creative?: V2CreativeBrief }) {
   const prompt = `Roger has made ${photos.length} AI photographs for this page's hero, from your own ideas: ${photos.map((p, i) => `(${i + 1}) ${p}`).join(' ')} They play as a slideshow, landscape (16:9), labelled AI-generated for the owner to approve. Below is the page you designed, whose hero has no frame for them. Return the complete page JSON with one <img data-hero-slides alt=""> added to the hero where the slideshow suits your composition and the design direction (for example a full-bleed layer behind the words with a scrim or panel that keeps them at 4.5:1, a framed panel beside or above the words, or a wide band under them), with CSS that sizes the frame (object-fit: cover) at 390px and at 1440px. Roger fills it. Keep everything else as it is: layout, colours, type, sections, motion marks, wording and heroShots; the main action stays in the first screen at both widths.
 
-${briefBlock(b, o.direction, o.brand)}
+${briefBlock(b, o.direction, o.brand, o.creative)}
 
 ${asDesigned(prev)}`;
   return aiJson<V2Code>({ stage: 'v2:design-hero', system: V2_DESIGN_PROMPT, output: 'json', schema: V2_DESIGN_SCHEMA, maxOutputTokens: 20_000, prompt },
@@ -140,8 +148,8 @@ ${asDesigned(prev)}`;
 }
 
 /** the design call: one answer, and at most one repair when Roger's checks reject it */
-export async function designPage(b: V2Brief, o: { transport: AiTransport; ledger: CostLedger; validate: (c: V2Code) => string[]; retries: 0 | 1; feedback?: string; direction?: V2Direction; brand?: string }) {
-  const prompt = `Design and code the landing page for this business.\n\n${briefBlock(b, o.direction, o.brand)}${o.feedback ? `\n\nRoger rendered your previous page and found these problems; return the complete corrected JSON:\n${o.feedback}` : ''}`;
+export async function designPage(b: V2Brief, o: { transport: AiTransport; ledger: CostLedger; validate: (c: V2Code) => string[]; retries: 0 | 1; feedback?: string; direction?: V2Direction; brand?: string; creative?: V2CreativeBrief }) {
+  const prompt = `Design and code the landing page for this business.\n\n${briefBlock(b, o.direction, o.brand, o.creative)}${o.feedback ? `\n\nRoger rendered your previous page and found these problems; return the complete corrected JSON:\n${o.feedback}` : ''}`;
   return aiJson<V2Code>({ stage: o.feedback ? 'v2:design-repair' : 'v2:design', system: V2_DESIGN_PROMPT, output: 'json', schema: V2_DESIGN_SCHEMA, maxOutputTokens: 20_000, prompt },
     { transport: o.transport, ledger: o.ledger, retries: o.retries, fieldRepair: false, validate: o.validate });
 }

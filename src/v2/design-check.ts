@@ -18,7 +18,8 @@ import { launchBrowser, screenshotsAvailable } from '../render/og.js';
 import { lineContrast } from '../splash/generated-check.js';
 import { factOf, sanitizeDesign } from './compile.js';
 import { labelMismatch, pageActions } from './page.js';
-import type { V2Brief, V2Check, V2Code } from './types.js';
+import type { V2Brief, V2Check, V2Code, V2CreativeBrief, V2PageReview } from './types.js';
+import { reviewDeps, reviewPage, reviewShot } from './page-review.js';
 import { brandColourUse } from './brand-colours.js';
 
 type Browser = Awaited<ReturnType<typeof launchBrowser>>;
@@ -56,6 +57,9 @@ export function designProblems(code: V2Code, b: V2Brief, o: { reused?: boolean }
   // the primary action: the desired one, in the page, as a link Roger can fill
   const actions = pageActions(b);
   const primary = $(`a[data-action="${b.desiredAction.id}"]`);
+  // the old website is never the main action: a page that can only send visitors back to the current site is held for staff
+  if (b.desiredAction.id === 'website') blocking.push("The page's main action would be visiting the business's current website: Roger has no verified phone, email, booking, order or address to lead with. Held for staff: ask the owner how customers should reach them.");
+  else if ($('a[data-primary]').toArray().some((el) => $(el).attr('data-action') === 'website')) blocking.push("The main action sends visitors to the old website: lead with the brief's main action instead; the website may be a secondary link.");
   if (!actions.some((a) => a.id === b.desiredAction.id)) notes.push(`the desired action "${b.desiredAction.id}" has no verified destination`);
   else if (!primary.length) blocking.push(`The page has no <a data-action="${b.desiredAction.id}"> (the business's main action).`);
   else if (!$('a[data-primary]').length) notes.push('no action is marked data-primary; the first desired action is treated as the main one');
@@ -188,6 +192,22 @@ const MEASURE = `(() => {
     })(),
     // a decoration (an aria-hidden SVG mark) in a heading crossing the heading's other words
     decorationOverlaps: [...document.querySelectorAll('h1 svg[aria-hidden="true"], h2 svg[aria-hidden="true"]')].reduce((n, svg) => { const d = svg.getBoundingClientRect(), h = svg.closest('h1,h2'), own = svg.parentElement; const w = document.createTreeWalker(h, NodeFilter.SHOW_TEXT); let hits = 0; for (let t = w.nextNode(); t; t = w.nextNode()) { if (own.contains(t) || !(t.textContent || '').trim()) continue; const r = document.createRange(); r.selectNodeContents(t); const o = own.getBoundingClientRect(); for (const b of r.getClientRects()) { const cy = (b.top + b.bottom) / 2; if (cy < o.top || cy > o.bottom) continue; if (Math.min(b.right, d.right) - Math.max(b.left, d.left) > 2) hits++; } } return n + hits; }, 0),
+    // sections with a heading and nothing under it (no words, links, pictures or forms), and contact sections with no way to get in touch
+    emptySections: (() => {
+      const seen = new Set(), out = [];
+      for (const s of document.querySelectorAll('main section, body > section, main > div > section, footer section, [id*="contact" i]')) {
+        if (seen.has(s) || s.closest('header') || s.getBoundingClientRect().height < 2 || getComputedStyle(s).display === 'none') continue; seen.add(s);
+        const h = s.querySelector('h1,h2,h3'); if (!h) continue;
+        const heading = (h.innerText || '').trim().slice(0, 80);
+        const words = ((s.innerText || '').replace(h.innerText || '', '').match(/[A-Za-z0-9À-ɏ]+/g) || []).length;
+        const links = [...s.querySelectorAll('a[href]')].filter((a) => !/^#/.test(a.getAttribute('href') || '')).length;
+        const media = s.querySelectorAll('img, picture, video, iframe, form, [data-google]').length;
+        const contact = /contact|get in touch|reach us|talk to|start a conversation|find us|visit us|enquir|inquir/i.test(heading + ' ' + (s.id || ''));
+        const ways = s.querySelectorAll('a[href^="tel:"], a[href^="mailto:"], a[href^="sms:"], a[href*="maps"], form, [data-fact="phone"], [data-fact="email"], [data-fact="address"]').length;
+        if ((words < 4 && !links && !media) || (contact && !ways)) out.push({ heading, contact, words, links, media });
+      }
+      return out;
+    })(),
     reviewsEdge: (() => { const r = document.querySelector('[data-google="reviews"] .g-reviews__list, [data-google="reviews"]'); if (!r) return null; const b = r.getBoundingClientRect(); return b.width ? Math.round(Math.min(b.left, vw - b.right)) : null; })(),
   };
 })()`;
@@ -281,6 +301,7 @@ export async function renderCheck(html: string, b: V2Brief, o: { browser?: Brows
         else if (m.logo.top > Math.max(220, height * 0.3)) problems.push(`${at}: the logo is not at the top of the page (top at ${m.logo.top}px).`);
         else if (m.logo.needsPlate && !m.logo.plate) notes.push(`${at}: the logo is hard to see on the header behind it${m.logo.ratio ? ` (${m.logo.ratio}:1)` : ''}`);
         if (m.logo?.plate) notes.push(`${at}: the logo sits on a plate so it reads on the header`);
+        for (const e of (m.emptySections ?? []) as { heading: string; contact: boolean }[]) problems.push(e.contact ? `${at}: the contact section "${e.heading}" has no way to get in touch (no phone, email, address or contact link): bind the verified details, or remove the section.` : `${at}: the section "${e.heading}" is empty (a heading with nothing under it): fill it from the brief, or remove it.`);
         if (m.reviewBlocks > 1) notes.push(`${at}: the Google reviews appear ${m.reviewBlocks} times`);
         if (m.reviewsEdge !== null && m.reviewsEdge < 8) notes.push(`${at}: the Google reviews touch the edge of the window (${m.reviewsEdge}px)`);
         widths.push({ width, height, metrics: { ...m, weakestEssential: [...text].sort((x, y) => x.ratio / x.need - y.ratio / y.need)[0] ?? null }, problems: [...new Set(problems)], notes: [...new Set(notes)] });
@@ -318,12 +339,24 @@ export async function renderCheck(html: string, b: V2Brief, o: { browser?: Brows
 }
 
 /** the whole check: static (claims, photos, primary action, CSS) and rendered */
-export async function checkDesign(code: V2Code, served: string, b: V2Brief, o: { reused?: boolean; render?: false; cssProblems?: string[]; removed?: string[]; screenshot?: (name: string, png: Buffer) => unknown } = {}): Promise<V2Check> {
+export async function checkDesign(code: V2Code, served: string, b: V2Brief, o: { reused?: boolean; render?: false; cssProblems?: string[]; removed?: string[]; screenshot?: (name: string, png: Buffer) => unknown; creative?: V2CreativeBrief } = {}): Promise<V2Check> {
   const st = designProblems(code, b, { reused: o.reused });
-  const render = o.render === false ? { ran: false, widths: [] } : await renderCheck(served, b, { screenshot: o.screenshot });
+  // the full-page screenshots the reviewer looks at (taken during the render, only when a review can run)
+  const shots: { width: number; png: Buffer }[] = [];
+  const wantShots = o.render !== false && reviewDeps.enabled();
+  const screenshot = wantShots || o.screenshot ? async (name: string, png: Buffer) => { if (wantShots && /^\d+-full$/.test(name)) shots.push({ width: Number(name.split('-')[0]), png }); await o.screenshot?.(name, png); } : undefined;
+  const render = o.render === false ? { ran: false, widths: [] } : await renderCheck(served, b, { screenshot });
   const blocking = [...st.blocking, ...(o.cssProblems ?? []).map((p) => `CSS: ${p}`), ...(o.render === false ? [] : render.ran ? render.widths.flatMap((w) => w.problems) : ['the rendered check did not run'])];
   const notes = [...st.notes, ...(o.removed ?? st.removed).map((r) => (r.startsWith('fixed: ') ? r : `removed: ${r}`)), ...render.widths.flatMap((w) => w.notes)];
-  return { at: new Date().toISOString(), claims: st.claims, sanitized: o.removed ?? st.removed, render, blocking: [...new Set(blocking)], notes: [...new Set(notes)] };
+  // a page that passes the technical checks is looked at as a visitor would: message, images, sections, main action
+  let review: V2PageReview | undefined;
+  if (render.ran && !blocking.length && shots.length >= 2) {
+    const jpegs = await Promise.all(shots.sort((x, y) => y.width - x.width).map(async (s) => ({ width: s.width, jpeg: await reviewShot(s.png) })));
+    review = (await reviewPage(jpegs, b, o.creative).catch(() => null)) ?? undefined;
+    if (review) { blocking.push(...review.blocking); notes.push(...review.notes); }
+    else notes.push('the screenshot review did not run');
+  }
+  return { at: new Date().toISOString(), claims: st.claims, sanitized: o.removed ?? st.removed, render, blocking: [...new Set(blocking)], notes: [...new Set(notes)], ...(review ? { review } : {}) };
 }
 
 /** what keeps a version from the customer: wrong, unsafe or broken output only (missing facts are notes, never blocks) */

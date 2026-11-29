@@ -63,6 +63,22 @@ function dataCard(b) {
   </section>`;
 }
 
+// the creative brief a version was designed from, and what the screenshot review found
+const cites = (x) => (x?.evidence?.length ? ` <span class="meta">[${esc(x.evidence.join(', '))}]</span>` : '');
+function planRows(c) {
+  const ch = c.concepts[c.chosen.index] || {};
+  return `<tr><th>Plan</th><td><b>Offer:</b> ${esc(c.offer.text)}${cites(c.offer)}<br><b>Audience:</b> ${esc(c.audience.text)}${cites(c.audience)}<br><b>Proof:</b> ${c.proof ? esc(c.proof.text) + cites(c.proof) : '<span class="meta">none in the evidence</span>'}<br><b>Main action:</b> ${esc(c.primaryAction.id)} · “${esc(c.primaryAction.label)}” <span class="meta">${esc(c.primaryAction.why)}</span><br><b>AI pictures:</b> ${c.assets.aiImagery.use ? 'allowed' : 'none'} <span class="meta">${esc(c.assets.aiImagery.why)}</span>${c.missing.length ? `<br><b>Missing:</b> ${c.missing.map((m) => esc(m.what)).join('; ')}` : ''}</td></tr>
+    <tr><th>Hero concept</th><td><b>${esc(ch.name)}</b>: “${esc(ch.headline)}”<div class="meta">${esc(c.chosen.reason)}</div><details><summary class="meta">${c.concepts.length} concepts compared · direction ${esc(c.direction.id)}</summary><ul>${c.concepts.map((x, i) => `<li${i === c.chosen.index ? ' class="ok"' : ''}><b>${esc(x.name)}</b>: “${esc(x.headline)}” · ${esc(x.firstScreen)} <span class="meta">${esc(x.fitsBrief)}</span></li>`).join('')}</ul><p class="meta">Direction: ${esc(c.direction.reason)}</p></details></td></tr>`;
+}
+const reviewRow = (r) => `<tr><th>Review</th><td>${r.blocking.length ? `<span class="bad">held: ${r.blocking.length} finding(s)</span>` : '<span class="ok">passed</span>'} · headline ${r.headline.specific ? 'specific' : '<span class="bad">generic</span>'} · hero ${r.hero.image ? (r.hero.relevant ? 'relevant' : '<span class="bad">unrelated</span>') : 'no picture'} · contact ${r.contact.present ? (r.contact.hasDetails ? 'has details' : '<span class="bad">empty</span>') : 'none'} · action “${esc(r.action.label)}”${r.action.oldWebsite ? ' <span class="bad">(old website)</span>' : ''}${r.notes.length ? `<div class="meta">${r.notes.map(esc).join('; ')}</div>` : ''}</td></tr>`;
+async function redesign(id, btn) {
+  if (!confirm('Make a new design for this conversation from a fresh creative brief? It becomes a new version; earlier versions stay as they are.')) return;
+  btn.disabled = true; btn.textContent = 'Starting…';
+  const r = await fetch(`/api/v2/staff/runs/${encodeURIComponent(id)}/redesign`, { method: 'POST' });
+  const j = await r.json().catch(() => ({}));
+  btn.textContent = r.ok ? `Version ${j.version} is being designed` : `Not started: ${j.error || r.status}`;
+  if (r.ok) setTimeout(loadDetail, 1500); else btn.disabled = false;
+}
 function versionsCard(d) {
   if (!d.versions.length) return '';
   return `<section class="card"><h2>Versions</h2>${d.versions.slice().reverse().map((v) => `
@@ -75,6 +91,8 @@ function versionsCard(d) {
       ${v.idea ? `<tr><th>Idea</th><td>${esc(v.idea)}</td></tr>` : ''}
       ${v.check ? `<tr><th>Checks</th><td>${v.check.blocking.length ? `<span class="bad">${v.check.blocking.length} blocking:</span><ul>${v.check.blocking.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '<span class="ok">passed</span>'} · ${v.check.claims} claim(s) checked${v.check.unsupported.length ? `<div class="bad">${v.check.unsupported.map(esc).join('<br>')}</div>` : ''}
         <details><summary class="meta">${v.check.notes.length} note(s), ${v.check.fixes.length} fix(es)</summary><ul>${[...v.check.notes, ...v.check.fixes].map((x) => `<li class="meta">${esc(x)}</li>`).join('')}</ul></details></td></tr>` : ''}
+      ${v.creative ? planRows(v.creative) : ''}
+      ${v.review ? reviewRow(v.review) : ''}
       <tr><th>Open</th><td>${v.staffPreview ? `<a href="${esc(v.staffPreview)}" target="_blank" rel="noopener">staff preview of version ${v.n}</a>` : '—'}</td></tr>
     </table>`).join('')}</section>`;
 }
@@ -84,7 +102,7 @@ async function loadDetail() {
   try {
     const d = await getJson(`/api/v2/staff/runs/${encodeURIComponent(selected)}`);
     $('#detail').innerHTML = `
-    <section class="card"><div class="card-head"><h2>${esc(d.business?.name || '(no business chosen yet)')}</h2><button type="button" class="danger" id="del-open">Delete…</button></div>
+    <section class="card"><div class="card-head"><h2>${esc(d.business?.name || '(no business chosen yet)')}</h2><span>${d.business ? '<button type="button" class="plain" id="redesign">Redesign…</button> ' : ''}<button type="button" class="danger" id="del-open">Delete…</button></span></div>
       <p><span class="stage ${esc(d.stage)}">${esc(STAGE[d.stage] || d.stage)}</span> ${d.business?.address ? esc(d.business.address) : ''}</p>
       <table class="kv">
         <tr><th>Customer's link</th><td>${d.link ? `<a href="${esc(d.link)}" target="_blank" rel="noopener">${esc(location.origin + d.link)}</a>` : '<span class="meta">not sent yet</span>'}</td></tr>
@@ -99,6 +117,7 @@ async function loadDetail() {
     ${dataCard(d.brief)}
     <section class="card"><h2>The chat</h2><div class="chat">${d.messages.map((m) => `<div class="msg ${m.dir}">${m.url ? `Link: ${esc(m.title || m.url)}${m.subtitle ? `\n${esc(m.subtitle)}` : ''}` : esc(m.text)}<span class="t">${esc(when(m.at))}</span></div>`).join('')}</div></section>`;
     $('#del-open').addEventListener('click', () => openDelete(d));
+    $('#redesign')?.addEventListener('click', (e) => redesign(d.id, e.currentTarget));
   } catch (e) { $('#detail').innerHTML = `<div class="empty">Could not load this conversation: ${esc(e.message)}</div>`; }
 }
 

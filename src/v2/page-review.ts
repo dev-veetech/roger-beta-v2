@@ -1,0 +1,74 @@
+/**
+ * A reviewer's look at the rendered page: the whole page at 1440px and at 390px, as screenshots, judged against the
+ * creative brief. Technical checks pass pages that say nothing; this holds them. A page is held when:
+ *   - its headline is generic (it could fit any business in the category),
+ *   - its hero shows a picture unrelated to this business,
+ *   - a section is empty (a heading with nothing under it), or its contact section has no way to get in touch,
+ *   - its main action sends visitors to the old website.
+ * Other findings (a weak section, an unclear label) are notes for staff. One Claude vision call per check; off in tests.
+ */
+import sharp from 'sharp';
+import { claudeVisionJson } from '../content/claude.js';
+import type { V2Brief, V2CreativeBrief, V2PageReview } from './types.js';
+
+export const reviewDeps = { vision: claudeVisionJson, enabled: () => !process.env.NODE_TEST_CONTEXT && process.env.ROGER_V2_REVIEW !== '0' };
+
+/** a full-page screenshot small enough to send (long edge under 7800px, at most 900px wide), as JPEG */
+export async function reviewShot(png: Buffer): Promise<Buffer> {
+  const m = await sharp(png).metadata();
+  const w = m.width ?? 1, h = m.height ?? 1;
+  const scale = Math.min(1, 900 / w, 7800 / h);
+  return sharp(png).resize({ width: Math.max(1, Math.round(w * scale)) }).jpeg({ quality: 72 }).toBuffer();
+}
+
+const SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['headline', 'hero', 'sections', 'contact', 'action'],
+  properties: {
+    headline: { type: 'object', additionalProperties: false, required: ['text', 'specific', 'why'], properties: { text: { type: 'string', maxLength: 200 }, specific: { type: 'boolean' }, why: { type: 'string', maxLength: 300 } } },
+    hero: { type: 'object', additionalProperties: false, required: ['image', 'relevant', 'why'], properties: { image: { type: 'boolean' }, relevant: { type: 'boolean' }, why: { type: 'string', maxLength: 300 } } },
+    sections: { type: 'array', maxItems: 14, items: { type: 'object', additionalProperties: false, required: ['heading', 'empty', 'useful', 'why'], properties: { heading: { type: 'string', maxLength: 100 }, empty: { type: 'boolean' }, useful: { type: 'boolean' }, why: { type: 'string', maxLength: 240 } } } },
+    contact: { type: 'object', additionalProperties: false, required: ['present', 'has_details', 'why'], properties: { present: { type: 'boolean' }, has_details: { type: 'boolean' }, why: { type: 'string', maxLength: 240 } } },
+    action: { type: 'object', additionalProperties: false, required: ['label', 'clear', 'old_website', 'why'], properties: { label: { type: 'string', maxLength: 80 }, clear: { type: 'boolean' }, old_website: { type: 'boolean' }, why: { type: 'string', maxLength: 240 } } },
+  },
+};
+type Raw = { headline: { text: string; specific: boolean; why: string }; hero: { image: boolean; relevant: boolean; why: string }; sections: { heading: string; empty: boolean; useful: boolean; why: string }[]; contact: { present: boolean; has_details: boolean; why: string }; action: { label: string; clear: boolean; old_website: boolean; why: string } };
+
+/** what holds a page, from a review (the rules are Roger's, applied to what the reviewer saw) */
+export function reviewVerdict(r: Raw): { blocking: string[]; notes: string[] } {
+  const blocking: string[] = [], notes: string[] = [];
+  if (!r.headline.specific) blocking.push(`Review: the headline "${r.headline.text.slice(0, 100)}" is generic (${r.headline.why}). Say specifically what this business offers and to whom, from the creative brief.`);
+  if (r.hero.image && !r.hero.relevant) blocking.push(`Review: the hero shows a picture unrelated to this business (${r.hero.why}). Use a photo of its own work from the brief, or a typographic first screen.`);
+  for (const s of r.sections) {
+    if (s.empty) blocking.push(`Review: the section "${s.heading.slice(0, 60)}" is empty (${s.why}). Fill it from the brief or remove it.`);
+    else if (!s.useful) notes.push(`review: the section "${s.heading.slice(0, 60)}" adds little (${s.why})`);
+  }
+  if (r.contact.present && !r.contact.has_details) blocking.push(`Review: the contact section has no way to get in touch (${r.contact.why}). Bind the verified phone, email, address or booking link, or remove the section.`);
+  if (r.action.old_website) blocking.push(`Review: the main action "${r.action.label}" sends visitors to the old website (${r.action.why}). Make the main action the brief's (call, email, book, order or directions).`);
+  else if (!r.action.clear) notes.push(`review: the main action "${r.action.label}" is unclear (${r.action.why})`);
+  return { blocking, notes };
+}
+
+export async function reviewPage(shots: { width: number; jpeg: Buffer }[], b: V2Brief, creative?: V2CreativeBrief): Promise<V2PageReview | null> {
+  if (!reviewDeps.enabled() || shots.length < 2) return null;
+  const plan = creative ? `\nThe page's creative brief: offer "${creative.offer.text}"; audience "${creative.audience.text}"; proof ${creative.proof ? `"${creative.proof.text}"` : 'none in the evidence'}; main action ${creative.primaryAction.id} ("${creative.primaryAction.label}"); chosen hero concept "${creative.concepts[creative.chosen.index]?.name}".` : '';
+  const r = await reviewDeps.vision<Raw>({
+    system: 'You review landing pages for small businesses before their owners see them. You are strict about substance: a page must say specifically what this business offers, show pictures that belong to it, hold real content in every section, and lead visitors to contact or visit the business. You are not judging taste.',
+    prompt: `These are full-page screenshots of the draft landing page for ${String(b.identity.name.value ?? 'a local business')} (${String(b.identity.category.value ?? 'a local business')}), at 1440px wide (first image) and 390px wide (second). The website it was researched from: ${String(b.websiteUrl.value ?? 'none')}.${plan}
+Judge:
+1. headline: the main headline's text; specific=false when it could fit any business in this category (a slogan or a vague promise) rather than naming what this one offers.
+2. hero: image=true when the first screen shows a photograph or picture (not just type, the logo or abstract shapes); relevant=false when that picture has nothing to do with this business's work, products, place or field.
+3. sections: each section below the first screen by its heading; empty=true when it has a heading with no real content under it (blank tiles or cards, a placeholder, nothing but a button); useful=false when it holds content a visitor gains nothing from.
+4. contact: whether there is a contact section, and whether it shows a real way to get in touch (a phone number, an email, an address, a booking or contact link).
+5. action: the main call to action's label; clear=false when a visitor cannot tell what it does; old_website=true when it sends visitors to the business's existing website rather than to contact, book, order or visit.`,
+    images: shots.map((s) => s.jpeg), toolName: 'page_review', toolDescription: 'What the screenshots show', schema: SCHEMA, timeoutMs: 180_000, maxTokens: 6000,
+  }).catch((e) => { console.warn(`[v2] page review failed: ${(e as Error).message}`); return null; });
+  if (!r) return null;
+  const v = reviewVerdict(r.data);
+  return {
+    at: new Date().toISOString(), by: 'Claude vision',
+    headline: r.data.headline, hero: r.data.hero, sections: r.data.sections,
+    contact: { present: r.data.contact.present, hasDetails: r.data.contact.has_details, why: r.data.contact.why },
+    action: { label: r.data.action.label, clear: r.data.action.clear, oldWebsite: r.data.action.old_website, why: r.data.action.why },
+    ...v,
+  };
+}

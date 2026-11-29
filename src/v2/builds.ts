@@ -14,7 +14,8 @@ import { CostCapExceeded, CostLedger } from '../studio/concepts/ai.js';
 import { buildV2Brief } from './brief.js';
 import { resolveLogo } from './logo.js';
 import { designHeroFrame, designUpdate, isFood, isPro, isTrade } from './design.js';
-import { directionById, pickDirection } from './directions.js';
+import { directionById, directionsFor, pickDirection } from './directions.js';
+import { creativeBrief, creativeDeps, type V2Earlier } from './creative.js';
 import { brandLook, brandText } from './brand-look.js';
 /** where a page shows each fact the owner can send (a design without the binding gets a design update) */
 const OWNER_BINDS: Record<string, RegExp> = { dishes: /data-(?:fact-list|if)="dishes"/, services: /data-(?:fact-list|if)="services"/, address: /data-fact="address"/, story: /data-(?:fact|if)="story"/, email: /data-(?:action|fact)="email"/, orderUrl: /data-action="order"/ };
@@ -25,7 +26,8 @@ import { compileDesign, heroFrame, serveDesign } from './compile.js';
 import { load } from 'cheerio';
 import { designPage, v2CapUsd, v2Transport } from './design.js';
 import { v2Origin } from './config.js';
-import type { V2Brief, V2Check, V2Code, V2Conversation, V2Design, V2Message, V2Run, V2Version } from './types.js';
+import type { V2Brief, V2Check, V2Code, V2Conversation, V2CreativeBrief, V2Design, V2Message, V2Run, V2Version } from './types.js';
+import { pageActions } from './page.js';
 
 const now = () => new Date().toISOString();
 export const sha = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -113,6 +115,9 @@ export async function runQueuedV2Builds(owner: string): Promise<string[]> {
   return started;
 }
 
+/** checks that depend on this business (its brand colours, its main action, the reviewer's view of its content): a
+ *  known-good test page cannot meet them, so they never count as a fault in Roger's own pipeline */
+const BUSINESS_RULE = /brand colours|current website|old website|^Review:/;
 /** the rendered check found the logo hard to see on the header at some width */
 const logoNeedsPlate = (check: V2Check) => check.render.widths.some((w) => (w.metrics as { logo?: { needsPlate?: boolean } | null }).logo?.needsPlate);
 /** a dark logo goes on a light plate, a light one on a dark plate */
@@ -152,34 +157,57 @@ export async function buildVersion(runId: string, n: number, opts: { render?: fa
   await updateRun(runId, (r) => { const v = r.versions.find((x) => x.n === n); if (v) v.brief = v2; });
   const base = v2Origin();
   let reusing = false;
-  // the page's design direction: chosen at random once for a new page (among those that suit its kind), then kept for
-  // every later version; a page designed before directions existed keeps Roger's default parts
-  const earlierCode = run.versions.some((x) => x.n < n && x.code);
-  let direction = directionById(run.direction);
+  // a staff redesign: a new design from a new plan, beside the earlier versions (which stay as they were)
+  const own0 = run.versions.find((x) => x.n === n);
+  const redesign = !opts.recheck && !opts.repair && !!own0?.trigger.startsWith('staff: redesign');
+  const earlierCode = !redesign && run.versions.some((x) => x.n < n && x.code);
+  // the plan an earlier design was made from carries on with it (its main action is the one that design leads with)
+  let creative: V2CreativeBrief | undefined = opts.recheck || opts.repair ? own0?.creative : redesign ? undefined : [...run.versions].filter((x) => x.n < n && x.code).at(-1)?.creative;
+  let direction = redesign ? undefined : directionById(run.direction);
   let look = run.brandLook;
+  let creativeUsd = 0;
   if (!direction && !earlierCode && !opts.recheck) {
-    // the business's own brand first (its logo, looked at once): the direction is chosen among those that carry it
+    // the business's own brand first (its logo, looked at once): the directions that carry it
     const kind = { food: isFood(v2), trade: isTrade(v2), pro: isPro(v2) };
-    look = await brandLook(v2, kind).catch(() => undefined);
-    const picked = pickDirection(kind.food, kind.trade, look?.fits, kind.pro);
+    look ??= await brandLook(v2, kind).catch(() => undefined);
+    const suited = directionsFor(kind.food, kind.trade, kind.pro);
+    const fitting = look?.fits?.length ? suited.filter((d) => look!.fits.includes(d.id)) : [];
+    // then the plan: Claude writes the creative brief from the evidence, compares hero concepts and chooses the direction
+    // for a reason; a random direction is only the fallback when no plan could be made
+    const transport = creativeDeps.enabled() ? v2Transport() : null;
+    if (transport) {
+      const ledger = new CostLedger(v2CapUsd(), `v2_${runId.slice(3)}_v${n}c`);
+      const earlier: V2Earlier[] = redesign ? run.versions.filter((x) => x.n < n && x.code).slice(-3).map((x) => ({ n: x.n, concept: x.creative?.concepts[x.creative.chosen.index]?.name ?? x.code?.composition?.hero ?? 'not recorded', headline: x.code?.headline ?? '', direction: x.creative?.direction.id, held: (x.check?.blocking ?? []).slice(0, 3).map((h) => h.slice(0, 200)) })) : [];
+      creative = (await creativeBrief(v2, { transport, ledger, earlier, pool: fitting.length ? fitting : suited, brandCharacter: look?.established ? look.character : undefined, kind: kind.food ? 'food and drink' : kind.trade ? 'trade or home service' : kind.pro ? 'professional, technology or business-services firm' : 'local business' })
+        .catch((e) => { console.warn(`[v2] creative brief for ${runId} v${n} failed: ${(e as Error).message}`); return null; })) ?? undefined;
+      creativeUsd = ledger.spentUsd;
+    }
+    const picked = (creative && directionById(creative.direction.id)) || pickDirection(kind.food, kind.trade, look?.fits, kind.pro);
     direction = picked;
-    await updateRun(runId, (r) => { r.direction ??= picked.id; if (look) r.brandLook ??= look; });
+    await updateRun(runId, (r) => { if (redesign || !r.direction) r.direction = picked.id; if (look) r.brandLook ??= look; });
+  }
+  // the plan's main action leads the page (a verified action, never the old website)
+  if (creative && pageActions(v2).some((a) => a.id === creative!.primaryAction.id) && creative.primaryAction.id !== 'website') {
+    v2.desiredAction = { id: creative.primaryAction.id, why: `the creative brief: ${creative.primaryAction.why}` };
+    await updateRun(runId, (r) => { const v = r.versions.find((x) => x.n === n); if (v) v.brief = v2; });
   }
   const brand = look?.established ? brandText(look) : undefined;
   const parts = direction ? { hours: direction.hours, cards: direction.cards } : undefined;
+  // AI pictures only where the plan allows them (never to stand in for the business's real premises or work)
+  const aiAllowed = creative?.assets.aiImagery.use !== false;
   const compileCheck = async (c: V2Code, logoPlate?: 'light' | 'dark'): Promise<{ html: string; check: V2Check }> => {
-    const hero = run.heroImage ? { id: run.heroImage.id, model: run.heroImage.model, alt: `An illustration of ${String(v2.identity.category.value ?? 'the business').toLowerCase()} (AI-generated)` } : undefined;
-    const slides = run.heroImages && run.heroImages.length >= 2 && run.heroShow ? { ids: run.heroImages.map((x) => x.id), kind: run.heroShow.kind, seconds: run.heroShow.seconds, alt: `Illustrations of ${String(v2.identity.category.value ?? 'the business').toLowerCase()} (AI-generated)` } : undefined;
+    const hero = aiAllowed && run.heroImage ? { id: run.heroImage.id, model: run.heroImage.model, alt: `An illustration of ${String(v2.identity.category.value ?? 'the business').toLowerCase()} (AI-generated)` } : undefined;
+    const slides = aiAllowed && run.heroImages && run.heroImages.length >= 2 && run.heroShow ? { ids: run.heroImages.map((x) => x.id), kind: run.heroShow.kind, seconds: run.heroShow.seconds, alt: `Illustrations of ${String(v2.identity.category.value ?? 'the business').toLowerCase()} (AI-generated)` } : undefined;
     const comp = await compileDesign(c, v2, { base, runId, logoPlate, heroImage: hero, heroShow: slides, parts });
     const served = await serveDesign(comp.html, v2, { page: `V2 check ${runId}` });
-    const check = await checkDesign(c, served, v2, { reused: reusing, render: opts.render, cssProblems: comp.cssProblems, removed: comp.removed });
+    const check = await checkDesign(c, served, v2, { reused: reusing, render: opts.render, cssProblems: comp.cssProblems, removed: comp.removed, creative });
     // a logo that does not read on the header behind it goes on a plate (no AI call): compiled and checked once more
     if (!logoPlate && logoNeedsPlate(check)) return compileCheck(c, plateFor(v2));
     return { html: comp.html, check };
   };
   // a later version keeps the first version's design and fills the facts as they are now (no AI call); the first
   // version is one capped design call, with at most one repair (for the static checks, or for the rendered ones)
-  const prev = [...run.versions].filter((x) => x.n < n && x.code).at(-1);
+  const prev = redesign ? undefined : [...run.versions].filter((x) => x.n < n && x.code).at(-1);
   let code: V2Code | undefined, design: V2Design, result: { html: string; check: V2Check } | undefined;
   const own = run.versions.find((x) => x.n === n);
   let spent = 0;
@@ -211,8 +239,8 @@ export async function buildVersion(runId: string, n: number, opts: { render?: fa
         const tried = await compileCheck(updated);
         if (!v2Blocking(tried.check).length) { code = updated; result = tried; } else { notes.push(`${what} did not pass its checks: the design before it was kept`); reusing = !result; }
       };
-      if (needsFrame) await attempt('hero frame for the AI photos', () => designHeroFrame(code!, v2, ai.map((h) => (h as { check?: { describes?: string } }).check?.describes || h.prompt), { transport, ledger, validate, direction, brand }), (c) => !!heroFrame(load(c.html)));
-      if (unbound.length) await attempt(`design update for ${unbound.join(', ')}`, () => designUpdate(code!, v2, unbound, { transport, ledger, validate, direction, brand }));
+      if (needsFrame) await attempt('hero frame for the AI photos', () => designHeroFrame(code!, v2, ai.map((h) => (h as { check?: { describes?: string } }).check?.describes || h.prompt), { transport, ledger, validate, direction, brand, creative }), (c) => !!heroFrame(load(c.html)));
+      if (unbound.length) await attempt(`design update for ${unbound.join(', ')}`, () => designUpdate(code!, v2, unbound, { transport, ledger, validate, direction, brand, creative }));
       spent = ledger.spentUsd;
       const calls = ledger.calls.map((c) => ({ stage: c.stage, attempt: c.attempt, inputTokens: c.inputTokens, outputTokens: c.outputTokens, costUsd: c.costUsd, cacheHit: !!c.cacheHit }));
       const costUsd = Math.round(ledger.spentUsd * 1e6) / 1e6;
@@ -233,7 +261,7 @@ export async function buildVersion(runId: string, n: number, opts: { render?: fa
     const t = Date.now();
     const validate = (c: V2Code) => designProblems(c, v2).blocking;
     // the design call, with no automatic retry: every repair is decided here (a staff repair starts from the saved design)
-    const first = prior?.code ? { data: prior.code, last: prior.code, errors: [] as string[] } : await designPage(v2, { transport, ledger, retries: 0, validate, direction, brand });
+    const first = prior?.code ? { data: prior.code, last: prior.code, errors: [] as string[] } : await designPage(v2, { transport, ledger, retries: 0, validate, direction, brand, creative });
     const repairs: string[] = [...(prior?.design?.repairs ?? [])];
     code = first.data ?? first.last as V2Code | undefined;
     if (code) result = await compileCheck(code);
@@ -243,14 +271,14 @@ export async function buildVersion(runId: string, n: number, opts: { render?: fa
       // Roger's own: no repair is sent, the fault is reported, and staff can check this version again for free after the fix
       const selfTest = (await compileCheck(knownGoodPage(v2))).check;
       // a cleared photo that does not load through Roger's own image path is Roger's fault too
-      const selfFaults = [...v2Blocking(selfTest), ...selfTest.render.widths.filter((w) => Number((w.metrics as { brokenImages?: number }).brokenImages) > 0).map((w) => `at ${w.width}px: a cleared photo did not load through Roger's image path`)];
+      const selfFaults = [...v2Blocking(selfTest).filter((x) => !BUSINESS_RULE.test(x)), ...selfTest.render.widths.filter((w) => Number((w.metrics as { brokenImages?: number }).brokenImages) > 0).map((w) => `at ${w.width}px: a cleared photo did not load through Roger's image path`)];
       if (selfFaults.length && result) {
         result.check.pipelineFault = { at: now(), problems: selfFaults };
         result.check.blocking.unshift(`Roger pipeline fault: a known-good page failed the same checks (${selfFaults.join('; ').slice(0, 300)}). No repair was sent; after the fix, staff can check this version again at no cost.`);
         repairs.push('repair held: Roger pipeline fault (a known-good page failed the same checks)');
       } else {
         // the one genuine design repair (sent only if the spend cap allows it)
-        const fix = await designPage(v2, { transport, ledger, retries: 0, validate, direction, brand, feedback: failing.map((p) => `- ${p}`).join('\n') })
+        const fix = await designPage(v2, { transport, ledger, retries: 0, validate, direction, brand, creative, feedback: failing.map((p) => `- ${p}`).join('\n') })
           .catch((e) => { if (!(e instanceof CostCapExceeded)) throw e; repairs.push(`repair not sent: ${e.message}`); return { data: null, last: undefined, errors: [] as string[] }; });
         repairs.push(...failing.map((p) => `repair asked for: ${p}`).slice(0, 10));
         const fixed = fix.data ?? (fix as { last?: V2Code }).last;
@@ -271,8 +299,8 @@ export async function buildVersion(runId: string, n: number, opts: { render?: fa
   let firstShared = false;
   const done = await updateRun(runId, async (r) => {
     const v = r.versions.find((x) => x.n === n)!;
-    Object.assign(v, { brief: v2, code, design, html: result?.html, check, build: 'done' as const, ms: Date.now() - t0 });
-    r.costs.aiUsd = Math.round((r.costs.aiUsd + spent) * 1e6) / 1e6;
+    Object.assign(v, { brief: v2, code, design, html: result?.html, check, build: 'done' as const, ms: Date.now() - t0 }, creative ? { creative } : {});
+    r.costs.aiUsd = Math.round((r.costs.aiUsd + spent + creativeUsd) * 1e6) / 1e6;
     const earlier = r.versions.some((x) => x.n < n && x.sharedAt);
     // held: the customer is told once (a staff recheck or repair that still fails does not text them again)
     // a staff version that fails while the customer already has a good link stays a staff draft: no text, no change to the
@@ -314,7 +342,7 @@ export async function buildVersion(runId: string, n: number, opts: { render?: fa
   });
   if (out.length) await updateConversation(done.from, (c) => { c.messages.push(...out); c.pending = false; });
   // the first preview is out: the hero slideshow is made in the background (the customer is not kept waiting for it)
-  if (firstShared && code) void autoHeroSlides(runId, code).catch((e) => console.warn(`[v2] hero slideshow for ${runId} failed: ${(e as Error).message}`));
+  if (firstShared && code && aiAllowed) void autoHeroSlides(runId, code).catch((e) => console.warn(`[v2] hero slideshow for ${runId} failed: ${(e as Error).message}`));
   return done.versions.find((x) => x.n === n)!;
 }
 

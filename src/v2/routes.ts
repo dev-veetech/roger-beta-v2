@@ -10,7 +10,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { bindConversation, inviteOfConversation, isStaff, type BetaInvite } from '../beta.js';
 import { advanceV2Research } from './research.js';
 import { handleV2Text } from './conversation.js';
-import { buildVersion, customerVersion, flushStaffNotices, getRun, getV2Conversation, runForToken, updateRun } from './builds.js';
+import { buildVersion, customerVersion, flushStaffNotices, getRun, getV2Conversation, launchBuild, queueVersion, runForToken, updateRun } from './builds.js';
 import { v2Blocking } from './design-check.js';
 import { serveDesign, withRibbon } from './compile.js';
 import { formatFor, ImageError, IMAGE_WIDTHS, sizedImage } from '../splash/images.js';
@@ -211,6 +211,17 @@ v2Routes.get('/staff/runs', wrap(async (_req, res) => {
       costs: r.costs, link: r.token ? `/v2/p/${r.token}` : null };
   }) });
 }));
+/** staff: a new design for this conversation from a fresh creative brief, made as a new version beside the earlier ones
+ *  (which stay as they were); it reaches the customer only if it passes its checks */
+v2Routes.post('/staff/runs/:id/redesign', wrap(async (req, res) => {
+  const r = await getRun(String(req.params.id));
+  if (!r?.candidate) return res.status(404).json({ error: 'No conversation with a confirmed business.' });
+  if (r.versions.some((v) => v.build === 'building' || v.build === 'queued')) return res.status(409).json({ error: 'A version is still being built: try again when it has finished.' });
+  let n = 0;
+  await updateRun(r.id, (run) => { n = queueVersion(run, 'staff: redesign (creative brief)').n; });
+  void launchBuild(r.id, n);
+  res.status(202).json({ id: r.id, version: n });
+}));
 /** staff: delete a conversation for good, with its business's research once no other conversation uses it
  *  (scope=business: every conversation for that business too). Cannot be undone. */
 v2Routes.delete('/staff/runs/:id', wrap(async (req, res) => {
@@ -252,6 +263,7 @@ v2Routes.get('/staff/runs/:id', wrap(async (req, res) => {
       idea: v.code?.idea ?? null, headline: v.code?.headline ?? null, composition: v.code?.composition ?? null,
       check: v.check ? { blocking: v.check.blocking, notes: v.check.notes, fixes: v.check.sanitized, claims: v.check.claims.length, unsupported: v.check.claims.filter((c) => !c.supported).map((c) => `${c.text.slice(0, 120)}: ${c.why ?? ''}`) } : null,
       staffPreview: v.html ? `/api/v2/runs/${r.id}/versions/${v.n}/preview` : null,
+      creative: v.creative ?? null, review: v.check?.review ?? null,
     })),
     messages: convo?.messages ?? [],
   });

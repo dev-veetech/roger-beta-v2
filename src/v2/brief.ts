@@ -165,7 +165,8 @@ export async function buildV2Brief(brief: BusinessBrief, opts: { ownerFacts?: Re
   // design adds it), never a change of main action under a saved design
   const desiredAction = facts.orderUrl.usable && facts.orderUrl.sources.some((x) => x.type === 'website') ? { id: 'order', why: `the website leads with "${facts.orderUrl.label}"` }
     : facts.phone.usable ? { id: 'call', why: 'a verified phone number and no online ordering or booking link' }
-      : facts.address.usable ? { id: 'directions', why: 'a verified address and no phone or order link' } : { id: 'website', why: 'only the website is known' };
+      : facts.address.usable ? { id: 'directions', why: 'a verified address and no phone or order link' }
+        : facts.email?.usable ? { id: 'email', why: 'a verified email address and no phone, order link or address' } : { id: 'website', why: 'only the website is known' };
   return {
     schema: 'roger.v2-brief', version: 2, businessKey: brief.businessKey, revision: brief.revision, builtAt: at,
     placeId: brief.identity.listing?.placeId ?? '',

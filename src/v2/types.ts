@@ -68,6 +68,36 @@ export interface V2Check {
   blocking: string[]; notes: string[];
   /** Roger's own pipeline failed its self-test (a known-good page did not pass): no repair is sent; staff recheck after the fix */
   pipelineFault?: { at: string; problems: string[] };
+  /** Claude's review of the rendered page (1440px and 390px screenshots) against the creative brief (src/v2/page-review.ts) */
+  review?: V2PageReview;
+}
+/** what a reviewer looking at the screenshots found: the message, the images, the sections and the main action */
+export interface V2PageReview {
+  at: string; by: string;
+  headline: { text: string; specific: boolean; why: string };
+  hero: { image: boolean; relevant: boolean; why: string };
+  sections: { heading: string; empty: boolean; useful: boolean; why: string }[];
+  contact: { present: boolean; hasDetails: boolean; why: string };
+  action: { label: string; clear: boolean; oldWebsite: boolean; why: string };
+  blocking: string[]; notes: string[];
+}
+/** a claim in the creative brief, with the evidence (brief evidence ids or fact ids) it rests on */
+export interface V2Cited { text: string; evidence: string[] }
+/** the plan for a page, made before any HTML (src/v2/creative.ts): what the page must say, to whom, with what, and the
+ *  hero concept and design direction Claude chose for it, each with its reason */
+export interface V2CreativeBrief {
+  at: string; model: string; via: string; costUsd: number;
+  offer: V2Cited; audience: V2Cited;
+  /** what sets the business apart or proves it (null: the evidence holds none, and it is in missing) */
+  proof: V2Cited | null;
+  assets: { photos: { id: string; shows: string; use: 'hero' | 'supporting' | 'avoid'; why: string }[]; logo: string; aiImagery: { use: boolean; why: string } };
+  primaryAction: { id: string; label: string; why: string };
+  missing: { what: string; why: string }[];
+  concepts: { name: string; headline: string; firstScreen: string; visual: string; fitsBrief: string }[];
+  chosen: { index: number; reason: string };
+  direction: { id: string; reason: string };
+  /** what Roger's own checks of the answer found (each rejected answer's problems; empty when the first answer passed) */
+  problems: string[];
 }
 /** the designed code Claude returned (before Roger fills facts, actions, photos and Google content) */
 export interface V2Code {
@@ -90,6 +120,8 @@ export interface V2Version {
   state: VersionState;
   build: 'queued' | 'building' | 'done' | 'failed'; queuedAt?: string; heartbeatAt?: string; error?: string;
   brief?: V2Brief; code?: V2Code; design?: V2Design;
+  /** the plan this version was designed from (a version that reuses an earlier design keeps that design's plan) */
+  creative?: V2CreativeBrief;
   /** the compiled page (facts, actions and photos filled; Google content filled when served) */
   html?: string; check?: V2Check; ms?: number;
   sharedAt?: string; approvedBy?: string; approvedAt?: string;

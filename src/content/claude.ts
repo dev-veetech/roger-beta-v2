@@ -143,6 +143,8 @@ export async function claudeVisionJson<T>(opts: {
   toolDescription: string;
   schema: Record<string, unknown>;
   timeoutMs?: number;
+  /** the answer's length cap (default 1000 tokens; a long structured answer needs more) */
+  maxTokens?: number;
 }): Promise<{ data: T; ms: number } | null> {
   const via = claudeVia();
   if (!via || !opts.images.length) return null;
@@ -167,10 +169,10 @@ export async function claudeVisionJson<T>(opts: {
       ]),
       { type: 'text' as const, text: opts.prompt },
     ];
-    const res = await toolRequest({ system: opts.system, toolName: opts.toolName, toolDescription: opts.toolDescription, schema: opts.schema, maxTokens: 1000, content, requestOpts: { timeout: opts.timeoutMs ?? 20_000, maxRetries: 0 } });
+    const res = await toolRequest({ system: opts.system, toolName: opts.toolName, toolDescription: opts.toolDescription, schema: opts.schema, maxTokens: opts.maxTokens ?? 1000, content, requestOpts: { timeout: opts.timeoutMs ?? 20_000, maxRetries: 0 } });
     const block = res.content.find((c) => c.type === 'tool_use');
     recordCall({ kind: 'vision', tool: opts.toolName, via, ms: Date.now() - started, ok: !!block && block.type === 'tool_use', ...usageOf(res) });
-    if (!block || block.type !== 'tool_use') return null;
+    if (!block || block.type !== 'tool_use') { console.warn(`[claude api] ${opts.toolName}: no answer (stopped: ${res.stop_reason ?? 'unknown'})`); return null; }
     return { data: block.input as T, ms: Date.now() - started };
   } catch (e) {
     console.warn(`[claude api] ${opts.toolName} failed: ${(e as Error).message}`);
