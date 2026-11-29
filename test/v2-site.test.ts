@@ -9,7 +9,7 @@ import path from 'node:path';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'roger-v2-site-'));
 Object.assign(process.env, { MOCK: '1', CLAUDE_CLI: '0', ANTHROPIC_API_KEY: '', GOOGLE_MAPS_API_KEY: '', DATA_DIR: path.join(tmp, 'data'), OUT_DIR: path.join(tmp, 'out'), ROGER_NO_LISTEN: '1',
-  ROGER_V2: '1', ROGER_V2_SITE: '1', ROGER_V2_LIVE: '1', STUDIO_PASSWORD: 'pw', ROGER_PUBLIC_ORIGIN: 'https://v2.example' });
+  ROGER_V2: '1', ROGER_V2_SITE: '1', ROGER_V2_LIVE: '1', ROGER_V2_INVITES: '1', STUDIO_PASSWORD: 'pw', ROGER_PUBLIC_ORIGIN: 'https://v2.example' });
 delete process.env.ROGER_BETA; delete process.env.ROGER_WORKER;
 
 const { default: app } = await import('../src/server.js');
@@ -42,6 +42,28 @@ test('the V2 site serves V2 only, and its staff pages need the staff password', 
   assert.equal((await fetch(`${BASE}/api/studio/beta-invites`)).status, 401);
   assert.equal((await fetch(`${BASE}/api/health`)).status, 200);
   assert.equal((await fetch(`${BASE}/imessage/`)).status, 200);
+});
+
+test('invites off (the default on the V2 site): one staff simulator link behind the staff password; an invite token opens nothing and no invite limit applies', async () => {
+  const was = process.env.ROGER_V2_INVITES;
+  delete process.env.ROGER_V2_INVITES;
+  try {
+    const page = await fetch(`${BASE}/imessage/?intake=v2`, { headers: { accept: 'text/html' } });
+    assert.equal(page.status, 401, 'the simulator page asks for the staff password');
+    assert.match(page.headers.get('www-authenticate') ?? '', /Basic realm="Roger Studio"/);
+    assert.equal((await fetch(`${BASE}/imessage/?intake=v2`, { headers: { ...staff, accept: 'text/html' } })).status, 200);
+    // its calls get the challenge too, so the browser reuses the staff login
+    const anon = await fetch(`${BASE}/api/v2/inbound`, { method: 'POST', headers: json, body: '{"from":"imsg-staff0","text":"hi"}' });
+    assert.equal(anon.status, 401);
+    assert.match(anon.headers.get('www-authenticate') ?? '', /Basic/);
+    // an invite token is ignored: it opens nothing
+    const made = await (await fetch(`${BASE}/api/studio/beta-invites`, { method: 'POST', headers: { ...staff, ...json }, body: JSON.stringify({ label: 'old link' }) })).json() as { token: string };
+    assert.equal((await fetch(`${BASE}/api/v2/inbound`, { method: 'POST', headers: json, body: JSON.stringify({ from: 'imsg-staff0', text: 'hi', invite: made.token }) })).status, 401);
+    // staff text Roger with no invite, and the conversation carries none (no invite limit can stop it)
+    const r = await (await fetch(`${BASE}/api/v2/inbound`, { method: 'POST', headers: { ...staff, ...json }, body: JSON.stringify({ from: 'imsg-staff1', text: 'Hi Roger' }) })).json() as { replies: { text?: string }[] };
+    assert.match(r.replies[0].text ?? '', /I'm Roger/);
+    assert.equal(await R.inviteProblem({ id: 'v2_x', inviteId: 'bi_anything' } as never, 'research'), undefined, 'no invite limit is checked');
+  } finally { process.env.ROGER_V2_INVITES = was; }
 });
 
 test('a client with a private invite link: finds a business Roger has not researched on Google, confirms it, Roger researches it and then designs (within the invite limits)', async () => {

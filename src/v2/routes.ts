@@ -14,7 +14,7 @@ import { buildVersion, customerVersion, flushStaffNotices, getRun, getV2Conversa
 import { v2Blocking } from './design-check.js';
 import { serveDesign, withRibbon } from './compile.js';
 import { formatFor, ImageError, IMAGE_WIDTHS, sizedImage } from '../splash/images.js';
-import { PREVIEW_TOKEN } from './config.js';
+import { PREVIEW_TOKEN, v2InvitesOn } from './config.js';
 import { photoReviewId, type V2PhotoReview } from './brief.js';
 import { studioDocs } from '../store.js';
 import type { V2Run, V2Version } from './types.js';
@@ -51,7 +51,8 @@ v2Routes.post('/inbound', wrap(async (req, res) => {
   // an invite's conversation is bound to it (its limits apply); one bound to another invite is refused
   const inv = invited(res);
   if (inv && !(await bindConversation(inv, from))) return res.status(403).json({ error: 'This conversation belongs to another invite.' });
-  const inviteId = inv?.id ?? (await inviteOfConversation(from))?.id;
+  // invites off (the staff-only V2 site): no conversation belongs to an invite, so no invite limit applies
+  const inviteId = v2InvitesOn() ? inv?.id ?? (await inviteOfConversation(from))?.id : undefined;
   res.json(await handleV2Text(from, text, { inviteId }));
 }));
 v2Routes.get('/conversations/:from', wrap(async (req, res) => {

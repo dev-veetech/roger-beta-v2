@@ -37,7 +37,7 @@ import { shareRoutes } from './studio/concepts/share.js';
 import { fillListingPhotos } from './studio/concepts/listing-photos.js';
 import { fillGoogleContent, googleCoverRoute, googlePhotoRoute } from './sources/google-live.js';
 import { claudeEnabled, claudeKeyStatus, claudeToolMode, claudeVia } from './content/claude.js';
-import { V2_SITE_PATHS, v2Enabled, v2OpenPath, v2Site } from './v2/config.js';
+import { V2_SITE_PATHS, v2Enabled, v2InvitesOn, v2OpenPath, v2Site, v2StaffSimulator } from './v2/config.js';
 import { v2PublicRoutes, v2Routes } from './v2/routes.js';
 
 const app = express();
@@ -89,17 +89,19 @@ app.use((req, res, next) => {
     if (req.method === 'POST' && req.path === '/api/imessage/inbound' && req.body?.intake === 'custom' && typeof req.body?.invite === 'string') {
       const inv = await inviteForToken(req.body.invite);
       if (inv) res.locals.invite = inv;
-    } else if (v2Enabled() && req.method === 'POST' && req.path === '/api/v2/inbound' && typeof req.body?.invite === 'string') {
+    } else if (v2InvitesOn() && v2Enabled() && req.method === 'POST' && req.path === '/api/v2/inbound' && typeof req.body?.invite === 'string') {
       const inv = await inviteForToken(req.body.invite);
       if (inv) res.locals.invite = inv;
-    } else if (req.method === 'GET' && (/^\/api\/conversations\/[^/]+$/.test(req.path) || (v2Enabled() && /^\/api\/v2\/conversations\/[^/]+$/.test(req.path)))) {
+    } else if (req.method === 'GET' && (/^\/api\/conversations\/[^/]+$/.test(req.path) || (v2InvitesOn() && v2Enabled() && /^\/api\/v2\/conversations\/[^/]+$/.test(req.path)))) {
       const inv = await inviteForToken(String(req.headers['x-roger-invite'] || ''));
       if (inv && inv.froms.includes(decodeURIComponent(req.path.split('/').pop()!))) res.locals.invite = inv;
     }
   })().then(() => next(), next);
 });
 app.use((req, res, next) => {
-  if (OPEN.test(req.path) || isLeadPost(req) || res.locals.invite || v2OpenPath(req.path)) return next();
+  // the V2 site with invites off: its simulator is for staff (the page asks for the password)
+  const open = OPEN.test(req.path) && !(v2StaffSimulator() && req.path.startsWith('/imessage/'));
+  if (open || isLeadPost(req) || res.locals.invite || v2OpenPath(req.path)) return next();
   // the beta never runs without staff authentication: everything but customers' links and testers' simulator is closed
   if (!config.studioPassword && (config.beta.enabled || v2Site())) return res.status(503).type('text/plain').send('The beta needs STUDIO_PASSWORD: staff pages and APIs are closed until it is set.');
   if (!config.studioPassword) return next();
@@ -110,7 +112,8 @@ app.use((req, res, next) => {
   // refusal: no browser password box for testers. Every other API call is a staff page's: it gets the challenge too,
   // so the browser sends the staff login it already holds (a login made at /app/… is not sent to /api/… on its own).
   const testerCall = req.path === '/api/imessage/inbound' || /^\/api\/conversations\/[^/]+$/.test(req.path) || req.path === '/api/v2/inbound' || /^\/api\/v2\/conversations\/[^/]+$/.test(req.path);
-  if (!opensPage(req) && testerCall) return res.status(401).json({ error: 'Staff authentication is required.' });
+  // (on the staff-only V2 site the simulator is a staff page: its calls get the challenge, so the staff login is reused)
+  if (!opensPage(req) && testerCall && !v2StaffSimulator()) return res.status(401).json({ error: 'Staff authentication is required.' });
   if (!opensPage(req)) return res.set('WWW-Authenticate', 'Basic realm="Roger Studio", charset="UTF-8"').status(401).json({ error: 'Staff authentication is required.' });
   res.set('WWW-Authenticate', 'Basic realm="Roger Studio", charset="UTF-8"').status(401).send('Password required');
 });
