@@ -232,13 +232,13 @@ if (stored) fetch(convoUrl(from), CONVO_OPTS).then((r) => (r.ok ? r.json() : nul
 /* presenter panel: what's live, what's mocked, and things to try */
 fetch('/api/health').then((r) => r.json()).then((h) => {
   const claude = h.claudeVia === 'cli' ? ['on', `Local Claude Code · ${h.model}`] : h.claudeVia === 'api' ? ['on', `Claude API · ${h.model}`] : ['', 'Off (template replies)'];
-  $('#status').innerHTML = (INTAKE ? `<div><dt>Preview</dt><dd class="${V2 ? 'on' : 'warn'}">${V2 ? 'V2 · designed preview from saved research' : 'Custom full site'}${INVITE ? ' · invited beta' : ''}<span id="staffReview" hidden${V2 ? ' data-v2' : ''}> · <a href="/app/imessage-reviews.html" target="_blank" rel="noopener">staff review</a></span></dd></div>` : '') + `<div><dt>Google data</dt><dd class="${h.mock ? 'warn' : 'on'}">${h.mock ? 'Sample businesses (mock)' : 'Live Google Places'}</dd></div>`
+  $('#status').innerHTML = (INTAKE ? `<div><dt>Preview</dt><dd class="${V2 ? 'on' : 'warn'}">${V2 ? 'V2 · designed preview' : 'Custom full site'}${INVITE ? ' · invited beta' : ''}<span id="staffReview" hidden${V2 ? ' data-v2' : ''}> · <a href="/app/imessage-reviews.html" target="_blank" rel="noopener">staff review</a></span></dd></div>` : '') + `<div><dt>Google data</dt><dd class="${h.mock ? 'warn' : 'on'}">${h.mock ? 'Sample businesses (mock)' : 'Live Google Places'}</dd></div>`
     + `<div><dt>Claude</dt><dd class="${claude[0]}">${esc(claude[1])}</dd></div>`;
   const tries = V2 ? ['Hi Roger'] : h.mock
     ? ['Hi', 'Summit Peak Roofing 78704', 'BlueLine Plumbing Denver', 'Greenway Lawn Landscape Charlotte', 'ComfortPro Heating Air Tempe']
     : ['Hi'];
   $('#tries').innerHTML = tries.map((t) => `<button type="button">${esc(t)}</button>`).join('')
-    + `<p>${V2 ? 'Then send the name and town of a business Roger has already researched. V2 designs one private preview per business (one capped Claude call; Google photos and reviews shown live with their attribution; no image generation).' : h.mock ? 'Summit Peak has an outdated website, so it gets the audit step. The others go straight to the new-site offer.' : 'Then send a real business name and ZIP, a Google Maps link, or the business website.'}</p>`;
+    + `<p>${V2 ? 'Then send the name and town of any business. Roger finds it on Google, reads its listing and website, and designs a private preview in its own style (Google photos and reviews shown with their attribution; AI images are labelled for approval). Staff test only: no real message is sent.' : h.mock ? 'Summit Peak has an outdated website, so it gets the audit step. The others go straight to the new-site offer.' : 'Then send a real business name and ZIP, a Google Maps link, or the business website.'}</p>`;
   $('#tries').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => send(b.textContent)));
 }).catch(() => {});
 

@@ -4,6 +4,7 @@
  * starts when that research is saved. Invite limits (businesses, designs per business, AI spend, the day's spend) are
  * checked before research and before each design, with V2's own costs.
  */
+import { v2InvitesOn } from './config.js';
 import { capProblem, recordCharge, type BetaCharge } from '../beta.js';
 import { onClaudeCall } from '../content/claude.js';
 import { getBrief, getStudioJob, resumeIfStale, startStudioJob } from '../studio/jobs.js';
@@ -40,10 +41,10 @@ export async function v2ChargeCost(c: BetaCharge): Promise<number | undefined> {
 
 /** why this invite may not start the work now (undefined: it may); no invite (staff) has no limits here */
 export async function inviteProblem(run: V2Run, kind: BetaCharge['kind'], n?: number): Promise<string | undefined> {
-  return run.inviteId ? capProblem(run.inviteId, kind, { runId: run.id, n }, v2ChargeCost) : undefined;
+  return run.inviteId && v2InvitesOn() ? capProblem(run.inviteId, kind, { runId: run.id, n }, v2ChargeCost) : undefined;
 }
 export async function chargeInvite(run: V2Run, kind: BetaCharge['kind'], n?: number): Promise<void> {
-  if (run.inviteId) await recordCharge(run.inviteId, { kind, from: run.from, runId: run.id, ...(n ? { n } : {}) });
+  if (run.inviteId && v2InvitesOn()) await recordCharge(run.inviteId, { kind, from: run.from, runId: run.id, ...(n ? { n } : {}) });
 }
 /** a limit, said plainly to the customer */
 export const limitText = (problem: string) => /still being made/.test(problem)
