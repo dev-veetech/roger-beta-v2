@@ -283,6 +283,8 @@ async function essentialContrast(page: Awaited<ReturnType<Awaited<ReturnType<Bro
   });
 }
 
+/** for measuring only: scrolling is instant whatever the page asks (scroll-behavior: smooth) */
+export const INSTANT_SCROLL = 'html, body, * { scroll-behavior: auto !important; }';
 /** the page as served, rendered at 1440x900 and 390x844 */
 export async function renderCheck(html: string, b: V2Brief, o: { browser?: Browser; screenshot?: (name: string, png: Buffer) => unknown } = {}): Promise<V2Check['render']> {
   if (!o.browser && !screenshotsAvailable()) return { ran: false, widths: [] };
@@ -295,6 +297,9 @@ export async function renderCheck(html: string, b: V2Brief, o: { browser?: Brows
       try {
         const page = await ctx.newPage();
         await page.setContent(html, { waitUntil: 'load', timeout: 60_000 }).catch(() => undefined);
+        // the measuring browser scrolls instantly: a page's own smooth scrolling would leave every scroll-then-measure
+        // reading stale (a credit below the first screen measured as offscreen). The page itself is unchanged.
+        await page.addStyleTag({ content: INSTANT_SCROLL }).catch(() => undefined);
         await page.evaluate('document.fonts && document.fonts.ready').catch(() => undefined);
         await page.waitForTimeout(1200);
         // scrolled through once, as a visitor would, so lazy-loaded photos are loaded (and judged) before measuring
@@ -346,6 +351,7 @@ export async function renderCheck(html: string, b: V2Brief, o: { browser?: Brows
         const errors: string[] = [];
         page.on('pageerror', (e) => errors.push(String(e.message).slice(0, 160)));
         await page.setContent(html, { waitUntil: 'load', timeout: 60_000 }).catch(() => undefined);
+        await page.addStyleTag({ content: INSTANT_SCROLL }).catch(() => undefined);
         await page.waitForTimeout(1500);
         await page.evaluate(async () => { for (let y = 0; y <= document.documentElement.scrollHeight; y += innerHeight * 0.5) { scrollTo(0, y); await new Promise((r) => setTimeout(r, 160)); } }).catch(() => undefined);
         await page.waitForTimeout(1600);

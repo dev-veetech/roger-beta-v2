@@ -79,6 +79,13 @@ async function redesign(id, btn) {
   btn.textContent = r.ok ? `Version ${j.version} is being designed` : `Not started: ${j.error || r.status}`;
   if (r.ok) setTimeout(loadDetail, 1500); else btn.disabled = false;
 }
+async function recheck(id, n, btn) {
+  btn.disabled = true; btn.textContent = 'Checking…';
+  const r = await fetch(`/api/v2/runs/${encodeURIComponent(id)}/versions/${encodeURIComponent(n)}/recheck`, { method: 'POST' });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { btn.disabled = false; btn.textContent = `Not rechecked: ${j.error || r.status}`; return; }
+  loadDetail(); loadList();
+}
 function versionsCard(d) {
   if (!d.versions.length) return '';
   return `<section class="card"><h2>Versions</h2>${d.versions.slice().reverse().map((v) => `
@@ -93,6 +100,7 @@ function versionsCard(d) {
         <details><summary class="meta">${v.check.notes.length} note(s), ${v.check.fixes.length} fix(es)</summary><ul>${[...v.check.notes, ...v.check.fixes].map((x) => `<li class="meta">${esc(x)}</li>`).join('')}</ul></details></td></tr>` : ''}
       ${v.creative ? planRows(v.creative) : ''}
       ${v.review ? reviewRow(v.review) : ''}
+      ${v.state === 'draft' && v.staffPreview && v.check?.blocking?.length ? `<tr><th>Held</th><td><button type="button" class="plain" data-recheck="${v.n}">Recheck version ${v.n}</button> <span class="meta">runs every check again on this saved design (no new design call); it reaches the customer if it now passes</span></td></tr>` : ''}
       <tr><th>Open</th><td>${v.staffPreview ? `<a href="${esc(v.staffPreview)}" target="_blank" rel="noopener">staff preview of version ${v.n}</a>` : '—'}</td></tr>
     </table>`).join('')}</section>`;
 }
@@ -118,6 +126,7 @@ async function loadDetail() {
     <section class="card"><h2>The chat</h2><div class="chat">${d.messages.map((m) => `<div class="msg ${m.dir}">${m.url ? `Link: ${esc(m.title || m.url)}${m.subtitle ? `\n${esc(m.subtitle)}` : ''}` : esc(m.text)}<span class="t">${esc(when(m.at))}</span></div>`).join('')}</div></section>`;
     $('#del-open').addEventListener('click', () => openDelete(d));
     $('#redesign')?.addEventListener('click', (e) => redesign(d.id, e.currentTarget));
+    for (const b of document.querySelectorAll('[data-recheck]')) b.addEventListener('click', () => recheck(d.id, b.dataset.recheck, b));
   } catch (e) { $('#detail').innerHTML = `<div class="empty">Could not load this conversation: ${esc(e.message)}</div>`; }
 }
 
