@@ -42,6 +42,10 @@ test('the V2 site serves V2 only, and its staff pages need the staff password', 
   assert.equal((await fetch(`${BASE}/api/studio/beta-invites`)).status, 401);
   assert.equal((await fetch(`${BASE}/api/health`)).status, 200);
   assert.equal((await fetch(`${BASE}/imessage/`)).status, 200);
+  // a designed page's own web fonts (self-hosted by Roger) are served to anyone with its private link, no password
+  const font = await fetch(`${BASE}/api/splash/fonts/0123456789abcdef01234567.woff2`);
+  assert.notEqual(await font.text(), 'Not part of Roger V2.', 'the V2 site serves its pages\' fonts');
+  assert.notEqual(font.status, 401);
 });
 
 test('invites off (the default on the V2 site): one staff simulator link behind the staff password; an invite token opens nothing and no invite limit applies', async () => {

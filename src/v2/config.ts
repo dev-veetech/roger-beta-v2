@@ -17,7 +17,7 @@ export const v2InvitesOn = () => !v2Site() || process.env.ROGER_V2_INVITES === '
 /** the V2 site's simulator is for staff only (invites off) */
 export const v2StaffSimulator = () => v2Site() && !v2InvitesOn();
 /** the V2 site's paths (everything else answers 404 there) */
-export const V2_SITE_PATHS = /^\/$|^\/app\/?$|^\/app\/(index\.html|imessage-reviews\.(html|js|css)|v2\.(html|js)|version\.js)$|^\/imessage\/(index\.html|imessage\.(js|css))?$|^\/api\/v2\/|^\/v2\/(p|img)\/|^\/v2\/motion-[a-f0-9]{10}\.js$|^\/v2\/gen\/|^\/v2\/icon3d\/|^\/api\/health$|^\/api\/version$|^\/api\/staff\/me$|^\/api\/studio\/beta-invites(\/|$)|^\/gphoto\/|^\/cards\/|^\/robots\.txt$|^\/favicon/;
+export const V2_SITE_PATHS = /^\/$|^\/app\/?$|^\/app\/(index\.html|imessage-reviews\.(html|js|css)|v2\.(html|js)|version\.js)$|^\/imessage\/(index\.html|imessage\.(js|css))?$|^\/api\/v2\/|^\/v2\/(p|img)\/|^\/v2\/motion-[a-f0-9]{10}\.js$|^\/v2\/gen\/|^\/v2\/icon3d\/|^\/api\/splash\/fonts\/[a-f0-9]{24}\.woff2$|^\/api\/health$|^\/api\/version$|^\/api\/staff\/me$|^\/api\/studio\/beta-invites(\/|$)|^\/gphoto\/|^\/cards\/|^\/robots\.txt$|^\/favicon/;
 /** where the simulated conversation's private links and the page's images point (no real message is ever sent) */
 export const v2Origin = () => (process.env.ROGER_PUBLIC_ORIGIN || process.env.PUBLIC_BASE_URL || `http://localhost:${process.env.PORT || 4000}`).replace(/\/$/, '');
 /** a run's private preview path: /v2/p/<32 hex> */
