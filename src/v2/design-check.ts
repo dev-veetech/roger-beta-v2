@@ -49,7 +49,7 @@ const unsupported = (claim: string, source: string) => {
 /** the static checks on the generated code (before Roger fills it) */
 /** o.reused: the design was made earlier and is reused with the facts as they are now (no AI): a photo withheld since then
  *  (a staff photo review) is removed by Roger and noted, never a block, because the designer was never offered it uncleared */
-export function designProblems(code: V2Code, b: V2Brief, o: { reused?: boolean } = {}): { blocking: string[]; notes: string[]; claims: V2Check['claims']; removed: string[] } {
+export function designProblems(code: V2Code, b: V2Brief, o: { reused?: boolean; creative?: V2CreativeBrief; excludedPhotos?: ReadonlySet<string> } = {}): { blocking: string[]; notes: string[]; claims: V2Check['claims']; removed: string[] } {
   const s = sanitizeDesign(code);
   const $ = load(s.html, {}, false);
   const blocking: string[] = [], notes: string[] = [], claims: V2Check['claims'] = [];
@@ -73,7 +73,8 @@ export function designProblems(code: V2Code, b: V2Brief, o: { reused?: boolean }
     else notes.push(mm.better ? `"${label}" linked to ${id}; Roger re-points it to ${mm.better}, where its label says it goes` : `"${label}" linked to ${id}, but there is no verified ${mm.wants.join(' or ')} link: Roger removes it`);
   });
   // photos: cleared ones only
-  $('img[data-photo]').each((_, el) => { const id = $(el).attr('data-photo')!; const p = b.photos.find((x) => x.id === id); if (!p) blocking.push(`Photo "${id}" is not in the brief: use only the listed photos.`); else if ((!p.cleared || !p.shown) && o.reused) notes.push(`photo ${id} is no longer cleared (${(p.reasons.at(-1) ?? 'withheld').slice(0, 160)}): Roger removed it from the page`); else if (!p.cleared || !p.shown) blocking.push(`Photo "${id}" is not cleared for a customer preview.`); });
+  const avoided = new Set([...(o.creative?.assets.photos.filter((p) => p.use === 'avoid').map((p) => p.id) ?? []), ...(o.excludedPhotos ?? [])]);
+  $('img[data-photo]').each((_, el) => { const id = $(el).attr('data-photo')!; const p = b.photos.find((x) => x.id === id); if (avoided.has(id)) blocking.push(`Photo "${id}" was marked avoid in the creative brief: remove it from every section.`); else if (!p) blocking.push(`Photo "${id}" is not in the brief: use only the listed photos.`); else if ((!p.cleared || !p.shown) && o.reused) notes.push(`photo ${id} is no longer cleared (${(p.reasons.at(-1) ?? 'withheld').slice(0, 160)}): Roger removed it from the page`); else if (!p.cleared || !p.shown) blocking.push(`Photo "${id}" is not cleared for a customer preview.`); });
   if ($('img[data-logo]').length && !b.logoCandidate.usable) notes.push('a logo image was placed, but Roger holds no checked logo for this business: a drawn mark stands beside the name instead');
   // the logo is mandatory: which one the page shows (staff confirm a website logo with the owner)
   notes.push(b.logoCandidate.usable && b.logoCandidate.image ? `logo: the business's own (${b.logoCandidate.note})` : `logo: a drawn mark beside the name (${b.logoCandidate.note})`);
@@ -91,6 +92,7 @@ export function designProblems(code: V2Code, b: V2Brief, o: { reused?: boolean }
     const why = !cites.length ? 'cites nothing' : unknown.length === cites.length ? `cites only unknown ids (${unknown.join(', ')})` : gaps.length ? `its evidence does not say ${gaps.join(', ')}` : '';
     claims.push({ text: text.slice(0, 200), cites, supported: !why, ...(why ? { why } : {}) });
     if (why) blocking.push(`Unsupported claim "${text.slice(0, 120)}": ${why}. Use only what the cited evidence says, or remove it.`);
+    if (/\bcertified to (?:global|international|industry) standards\b/i.test(text) && !/\b(?:states|says|describes itself as|according to|per its website)\b/i.test(text)) blocking.push(`Unspecified certification "${text.slice(0, 120)}" is a business's own unverified claim: attribute it to the business's website or omit it. Do not imply independent verification without a named standard and issuer.`);
     const inf = inferenceProblems(text, { business: { name: String(b.identity.name.value ?? ''), category: String(b.identity.category.value ?? ''), summary: source, website: null }, ownLines: [source], services: [], items: [], story: null, facts: {} } as unknown as FrontendInput);
     if (inf.length) blocking.push(...inf);
   });
@@ -99,6 +101,7 @@ export function designProblems(code: V2Code, b: V2Brief, o: { reused?: boolean }
   own$('[data-fact],[data-fact-list],[data-google],[data-claim],svg').remove();
   const ownText = own$.root().find('*').addBack().contents().toArray().filter((n) => n.type === 'text').map((n) => (n as unknown as { data: string }).data.trim()).filter(Boolean);
   const joined = ownText.join(' | ');
+  if (/\bcertified to (?:global|international|industry) standards\b/i.test(joined) && !/\b(?:states|says|describes itself as|according to|per its website)\b/i.test(joined)) blocking.push('Unspecified certification needs attribution to the business website, or should be omitted.');
   const prose = proseProblems(joined);
   // a claim word the business's own evidence uses is a supported paraphrase, not a new claim
   const strictHits = [...new Set((joined.match(CLAIM_WORDS) ?? []).map((w) => words(w)))].filter((w) => !words(all).includes(w));
@@ -146,6 +149,22 @@ const MEASURE = `(() => {
   const small = [...document.querySelectorAll('body *')].filter((e) => [...e.childNodes].some((c) => c.nodeType === 3 && c.textContent.trim()) && parseFloat(getComputedStyle(e).fontSize) < 12 && e.getBoundingClientRect().width > 0).length;
   return {
     overflowPx: Math.max(0, document.documentElement.scrollWidth - vw), primary: p, h1: document.querySelectorAll('h1').length, headingSkips: skips, smallText: small,
+    // A clipped headline does not increase document.scrollWidth. Measure its actual glyph boxes against the viewport
+    // and every clipping ancestor, including a hero with overflow:hidden.
+    clippedHeadings: [...document.querySelectorAll('h1,h2')].flatMap((h) => {
+      if (getComputedStyle(h).display === 'none' || getComputedStyle(h).visibility === 'hidden') return [];
+      const range = document.createRange(); range.selectNodeContents(h);
+      const glyphs = [...range.getClientRects()].filter((r) => r.width > 1 && r.height > 1);
+      let left = 0, right = vw;
+      for (let x = h; x; x = x.parentElement) {
+        const cs = getComputedStyle(x);
+        if (/hidden|clip|auto|scroll/.test(cs.overflowX)) {
+          const r = x.getBoundingClientRect(); left = Math.max(left, r.left); right = Math.min(right, r.right);
+        }
+      }
+      if (!glyphs.some((r) => r.left < left - 4 || r.right > right + 4) && h.scrollWidth <= h.clientWidth + 4) return [];
+      return [(h.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 80)];
+    }),
     brokenImages: [...document.images].filter((i) => i.complete && i.naturalWidth === 0 && i.getBoundingClientRect().width > 0).length,
     images: [...document.images].filter((i) => i.naturalWidth > 0 && i.getBoundingClientRect().width > 0).length,
     googlePhotos: document.querySelectorAll('img[data-gphoto]').length, credits: [...document.querySelectorAll('.gcredit')].filter((c) => c.textContent.trim()).length,
@@ -290,6 +309,7 @@ export async function renderCheck(html: string, b: V2Brief, o: { browser?: Brows
         }
         if (m.overflowPx > 4) problems.push(`${at}: the page scrolls sideways by ${m.overflowPx}px.`);
         else if (m.overflowPx > 0) notes.push(`${at}: ${m.overflowPx}px of sideways overflow`);
+        for (const heading of m.clippedHeadings ?? []) problems.push(`${at}: headline "${heading}" is clipped by the viewport or an overflow-hidden container. Reduce its size or change its wrapping so every word is visible.`);
         for (const t of text) if (t.ratio < 3) problems.push(`${at}: "${t.text}" is unreadable on what is behind it (${t.ratio}:1).`); else if (t.ratio < t.need) notes.push(`${at}: "${t.text}" reads ${t.ratio}:1 (${t.need}:1 recommended)`);
         if (m.h1 !== 1) notes.push(`${at}: ${m.h1} h1 elements`);
         if (m.headingSkips) notes.push(`${at}: ${m.headingSkips} skipped heading level(s)`);
@@ -339,19 +359,19 @@ export async function renderCheck(html: string, b: V2Brief, o: { browser?: Brows
 }
 
 /** the whole check: static (claims, photos, primary action, CSS) and rendered */
-export async function checkDesign(code: V2Code, served: string, b: V2Brief, o: { reused?: boolean; render?: false; cssProblems?: string[]; removed?: string[]; screenshot?: (name: string, png: Buffer) => unknown; creative?: V2CreativeBrief } = {}): Promise<V2Check> {
-  const st = designProblems(code, b, { reused: o.reused });
+export async function checkDesign(code: V2Code, served: string, b: V2Brief, o: { reused?: boolean; render?: false; cssProblems?: string[]; removed?: string[]; screenshot?: (name: string, png: Buffer) => unknown; creative?: V2CreativeBrief; excludedPhotos?: ReadonlySet<string> } = {}): Promise<V2Check> {
+  const st = designProblems(code, b, { reused: o.reused, creative: o.creative, excludedPhotos: o.excludedPhotos });
   // the full-page screenshots the reviewer looks at (taken during the render, only when a review can run)
-  const shots: { width: number; png: Buffer }[] = [];
+  const shots: { width: number; full: boolean; png: Buffer }[] = [];
   const wantShots = o.render !== false && reviewDeps.enabled();
-  const screenshot = wantShots || o.screenshot ? async (name: string, png: Buffer) => { if (wantShots && /^\d+-full$/.test(name)) shots.push({ width: Number(name.split('-')[0]), png }); await o.screenshot?.(name, png); } : undefined;
+  const screenshot = wantShots || o.screenshot ? async (name: string, png: Buffer) => { if (wantShots && /^\d+(?:-full)?$/.test(name)) shots.push({ width: Number(name.split('-')[0]), full: name.endsWith('-full'), png }); await o.screenshot?.(name, png); } : undefined;
   const render = o.render === false ? { ran: false, widths: [] } : await renderCheck(served, b, { screenshot });
   const blocking = [...st.blocking, ...(o.cssProblems ?? []).map((p) => `CSS: ${p}`), ...(o.render === false ? [] : render.ran ? render.widths.flatMap((w) => w.problems) : ['the rendered check did not run'])];
   const notes = [...st.notes, ...(o.removed ?? st.removed).map((r) => (r.startsWith('fixed: ') ? r : `removed: ${r}`)), ...render.widths.flatMap((w) => w.notes)];
   // a page that passes the technical checks is looked at as a visitor would: message, images, sections, main action
   let review: V2PageReview | undefined;
   if (render.ran && !blocking.length && shots.length >= 2) {
-    const jpegs = await Promise.all(shots.sort((x, y) => y.width - x.width).map(async (s) => ({ width: s.width, jpeg: await reviewShot(s.png) })));
+    const jpegs = await Promise.all(shots.sort((x, y) => Number(x.full) - Number(y.full) || y.width - x.width).map(async (s) => ({ width: s.width, jpeg: await reviewShot(s.png) })));
     review = (await reviewPage(jpegs, b, o.creative).catch(() => null)) ?? undefined;
     if (review) { blocking.push(...review.blocking); notes.push(...review.notes); }
     else notes.push('the screenshot review did not run');

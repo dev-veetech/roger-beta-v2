@@ -174,6 +174,7 @@ export async function buildV2Brief(brief: BusinessBrief, opts: { ownerFacts?: Re
     websiteUrl: fromFact('website', brief.identity.website, (v) => v),
     branchScope, logoCandidate, facts, evidence: evidenceOf(brief, labels.input), desiredAction, missing, photos,
     brandColours: brief.brand.colors.filter((c) => c.confidence !== 'low').map((c) => c.hex).filter((h, i, a) => a.indexOf(h) === i).slice(0, 4),
+    brandFonts: brief.brand.fonts.slice(0, 4).map((f) => ({ role: f.role, family: f.family, source: f.source })),
     from: { brief: `${brief.businessKey.replace(/^place-.*/, 'saved listing research').replace(/^site-.*/, 'saved website research')} revision ${brief.revision}`, photoLabels: labels.from },
   };
 }

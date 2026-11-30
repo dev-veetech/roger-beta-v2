@@ -56,5 +56,5 @@ export function pickDirection(food: boolean, trade: boolean, fits?: string[], pr
 export const directionById = (id?: string) => DIRECTIONS.find((d) => d.id === id);
 
 /** the direction as Claude reads it */
-export const directionText = (d: V2Direction) => `DESIGN DIRECTION for this page: ${d.name}. Roger chose it for this business; follow it closely, since it decides the look (layout, type, colour, ornament, the edges between sections, how photos sit). It decides nothing about the facts.
+export const directionText = (d: V2Direction) => `VISUAL VOCABULARY for this page: ${d.name}. Use its relevant typography, texture and graphic character as a starting point. The evidence-based creative brief decides the actual hero composition, navigation, image scale and section layout; any example composition below yields to that plan and the business's own brand. The direction decides nothing about the facts.
 ${d.brief}`;

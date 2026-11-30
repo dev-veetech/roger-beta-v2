@@ -495,7 +495,7 @@ test('staff changes reach the link at once but the customer gets one text after 
 
 test('the design prompt asks for a hero composition chosen from the business\'s content, photos and main action, a concise headline and a reason, and never for variety', async () => {
   assert.match(D.V2_DESIGN_PROMPT, /decide its composition from this business's own content, its photos/);
-  assert.match(D.V2_DESIGN_PROMPT, /at most eight words/);
+  assert.match(D.V2_DESIGN_PROMPT, /headline follows the chosen creative concept/);
   assert.match(D.V2_DESIGN_PROMPT, /composition is \{hero, reason\}/);
   // the range of compositions is tied to the material, the easy default must be chosen deliberately, and the reason
   // names the strongest alternative; navigation and the phone's first screen are decisions too (no layout is forced)
@@ -776,7 +776,7 @@ test('each page gets one design direction (a whole look, chosen per business and
   assert.match(seen[0], /NOTES for a food business/);
   assert.match(seen[1], /NOTES for a trade or home-service business/);
   assert.doesNotMatch(seen[2], /NOTES for/);
-  for (const p of seen) assert.match(p, /DESIGN DIRECTION for this page: Swiss grid/);
+  for (const p of seen) assert.match(p, /VISUAL VOCABULARY for this page: Swiss grid/);
   // the design returns its own hero shot ideas (required, possibly empty), with the rules for them in the system prompt
   assert.ok((D.V2_DESIGN_SCHEMA.required as string[]).includes('heroShots'));
   assert.match(D.V2_DESIGN_PROMPT, /heroShots: five ideas for photographs Roger generates with AI/);
@@ -931,6 +931,10 @@ test('dishes and services as icon cards: each item gets the icon that stands for
   // the design's own icon choice survives the sanitizer; the direction's card style is applied
   const chose = page(); chose.html = chose.html.replace('<ul data-fact-list="services">', '<ul data-fact-list="services" data-icons="3d">');
   const own = await compileDesign(chose, withServices as never, { base: BASE, runId: 'v2_0000000000000001', fonts: async () => ({ faces: [], missing: [] }), parts: { hours: 'board', cards: 'outline' } });
+  const editorial = page(); editorial.html = editorial.html.replace('<ul data-fact-list="services">', '<ul class="practice-index" data-fact-list="services" data-list-style="editorial">');
+  const styled = await compileDesign(editorial, withServices as never, { base: BASE, runId: 'v2_0000000000000001', fonts: async () => ({ faces: [], missing: [] }) });
+  assert.match(styled.html, /<ul class="practice-index" data-fact-list="services" data-list-style="editorial"><li>Drain cleaning<\/li><li>Water heaters<\/li><\/ul>/);
+  assert.doesNotMatch(styled.html, /<ul class="v2-cards[^>]*v2-cards--service/);
   assert.match(own.html, /<ul class="v2-cards v2-cards--service v2-cards--3d v2-cards--feature v2-cards--s-outline"/);
   const icon = await realFetch(`${BASE}/v2/icon3d/1f950.webp`);
   assert.deepEqual([icon.status, icon.headers.get('content-type')], [200, 'image/webp']);

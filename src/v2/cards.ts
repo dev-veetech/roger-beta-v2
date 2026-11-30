@@ -30,6 +30,9 @@ export function placeCards($: CheerioAPI, b: V2Brief, base: string, look: CardSt
     if (!f?.usable || !Array.isArray(f.value) || !f.value.length) continue;
     const items = (f.value as string[]).slice(0, 12);
     $(`[data-fact-list="${field}"]`).each((_, el) => {
+      // The designer may instead style Roger's safely bound <li> items as an index, menu, ledger, or editorial list.
+      // The fact filler has already escaped each item; this choice changes presentation, never the facts.
+      if ($(el).attr('data-list-style') === 'editorial') return;
       const asked = $(el).attr('data-icons');
       const style: '3d' | 'line' = asked === '3d' || asked === 'line' ? asked : isFood(b) ? '3d' : 'line';
       const used = new Set<string>();

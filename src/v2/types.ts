@@ -52,6 +52,8 @@ export interface V2Brief {
   photos: V2PhotoClearance[];
   /** brand colours measured on the website (evidence, not a rule) */
   brandColours: string[];
+  /** Typography already measured on the business's site: a reference for design, never a required external font. */
+  brandFonts?: { role: string; family: string; source: string }[];
   /** the saved records this brief was built from (no network) */
   from: { brief: string; photoLabels: string[] };
 }
@@ -79,6 +81,7 @@ export interface V2PageReview {
   sections: { heading: string; empty: boolean; useful: boolean; why: string }[];
   contact: { present: boolean; hasDetails: boolean; why: string };
   action: { label: string; clear: boolean; oldWebsite: boolean; why: string };
+  composition?: { severe: boolean; why: string; fix: string };
   blocking: string[]; notes: string[];
 }
 /** a claim in the creative brief, with the evidence (brief evidence ids or fact ids) it rests on */
@@ -96,6 +99,8 @@ export interface V2CreativeBrief {
   concepts: { name: string; headline: string; firstScreen: string; visual: string; fitsBrief: string }[];
   chosen: { index: number; reason: string };
   direction: { id: string; reason: string };
+  /** Read-only observations of cleared website imagery, carried with the plan so later design calls see it too. */
+  visualLook?: { ids: string[]; observation: string; by: 'Claude vision' };
   /** what Roger's own checks of the answer found (each rejected answer's problems; empty when the first answer passed) */
   problems: string[];
 }

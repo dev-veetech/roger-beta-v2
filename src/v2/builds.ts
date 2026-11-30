@@ -17,6 +17,7 @@ import { designHeroFrame, designUpdate, isFood, isPro, isTrade } from './design.
 import { directionById, directionsFor, pickDirection } from './directions.js';
 import { creativeBrief, creativeDeps, type V2Earlier } from './creative.js';
 import { brandLook, brandText } from './brand-look.js';
+import { visualLook } from './visual-look.js';
 /** where a page shows each fact the owner can send (a design without the binding gets a design update) */
 const OWNER_BINDS: Record<string, RegExp> = { dishes: /data-(?:fact-list|if)="dishes"/, services: /data-(?:fact-list|if)="services"/, address: /data-fact="address"/, story: /data-(?:fact|if)="story"/, email: /data-(?:action|fact)="email"/, orderUrl: /data-action="order"/ };
 import { ensurePhotoLook } from './photo-labels.js';
@@ -117,7 +118,8 @@ export async function runQueuedV2Builds(owner: string): Promise<string[]> {
 
 /** checks that depend on this business (its brand colours, its main action, the reviewer's view of its content): a
  *  known-good test page cannot meet them, so they never count as a fault in Roger's own pipeline */
-const BUSINESS_RULE = /brand colours|current website|old website|^Review:/;
+const BUSINESS_RULE = /brand colours|current website|old website|marked avoid in the creative brief|^Review:/;
+export const businessSpecificSelfTestProblem = (problem: string) => BUSINESS_RULE.test(problem);
 /** the rendered check found the logo hard to see on the header at some width */
 const logoNeedsPlate = (check: V2Check) => check.render.widths.some((w) => (w.metrics as { logo?: { needsPlate?: boolean } | null }).logo?.needsPlate);
 /** a dark logo goes on a light plate, a light one on a dark plate */
@@ -160,6 +162,7 @@ export async function buildVersion(runId: string, n: number, opts: { render?: fa
   // a staff redesign: a new design from a new plan, beside the earlier versions (which stay as they were)
   const own0 = run.versions.find((x) => x.n === n);
   const redesign = !opts.recheck && !opts.repair && !!own0?.trigger.startsWith('staff: redesign');
+  const excludedPhotos = new Set(own0?.trigger.startsWith('staff: redesign') ? run.versions.filter((x) => x.n < n).flatMap((x) => x.creative?.assets.photos.filter((p) => p.use === 'avoid').map((p) => p.id) ?? []) : []);
   const earlierCode = !redesign && run.versions.some((x) => x.n < n && x.code);
   // the plan an earlier design was made from carries on with it (its main action is the one that design leads with)
   let creative: V2CreativeBrief | undefined = opts.recheck || opts.repair ? own0?.creative : redesign ? undefined : [...run.versions].filter((x) => x.n < n && x.code).at(-1)?.creative;
@@ -170,6 +173,9 @@ export async function buildVersion(runId: string, n: number, opts: { render?: fa
     // the business's own brand first (its logo, looked at once): the directions that carry it
     const kind = { food: isFood(v2), trade: isTrade(v2), pro: isPro(v2) };
     look ??= await brandLook(v2, kind).catch(() => undefined);
+    // Look at a few cleared website images before choosing the composition. A label alone cannot reveal an illustration,
+    // close crop or quiet space for type. No website image available: continue from the saved labels as before.
+    const seen = creativeDeps.enabled() && v2Transport() ? await visualLook(v2, excludedPhotos).catch(() => undefined) : undefined;
     const suited = directionsFor(kind.food, kind.trade, kind.pro);
     const fitting = look?.fits?.length ? suited.filter((d) => look!.fits.includes(d.id)) : [];
     // then the plan: Claude writes the creative brief from the evidence, compares hero concepts and chooses the direction
@@ -178,7 +184,7 @@ export async function buildVersion(runId: string, n: number, opts: { render?: fa
     if (transport) {
       const ledger = new CostLedger(v2CapUsd(), `v2_${runId.slice(3)}_v${n}c`);
       const earlier: V2Earlier[] = redesign ? run.versions.filter((x) => x.n < n && x.code).slice(-3).map((x) => ({ n: x.n, concept: x.creative?.concepts[x.creative.chosen.index]?.name ?? x.code?.composition?.hero ?? 'not recorded', headline: x.code?.headline ?? '', direction: x.creative?.direction.id, held: (x.check?.blocking ?? []).slice(0, 3).map((h) => h.slice(0, 200)) })) : [];
-      creative = (await creativeBrief(v2, { transport, ledger, earlier, pool: fitting.length ? fitting : suited, brandCharacter: look?.established ? look.character : undefined, kind: kind.food ? 'food and drink' : kind.trade ? 'trade or home service' : kind.pro ? 'professional, technology or business-services firm' : 'local business' })
+      creative = (await creativeBrief(v2, { transport, ledger, earlier, excludedPhotos, pool: fitting.length ? fitting : suited, brandCharacter: look?.established ? look.character : undefined, visualLook: seen, kind: kind.food ? 'food and drink' : kind.trade ? 'trade or home service' : kind.pro ? 'professional, technology or business-services firm' : 'local business' })
         .catch((e) => { console.warn(`[v2] creative brief for ${runId} v${n} failed: ${(e as Error).message}`); return null; })) ?? undefined;
       creativeUsd = ledger.spentUsd;
     }
@@ -200,7 +206,7 @@ export async function buildVersion(runId: string, n: number, opts: { render?: fa
     const slides = aiAllowed && run.heroImages && run.heroImages.length >= 2 && run.heroShow ? { ids: run.heroImages.map((x) => x.id), kind: run.heroShow.kind, seconds: run.heroShow.seconds, alt: `Illustrations of ${String(v2.identity.category.value ?? 'the business').toLowerCase()} (AI-generated)` } : undefined;
     const comp = await compileDesign(c, v2, { base, runId, logoPlate, heroImage: hero, heroShow: slides, parts });
     const served = await serveDesign(comp.html, v2, { page: `V2 check ${runId}` });
-    const check = await checkDesign(c, served, v2, { reused: reusing, render: opts.render, cssProblems: comp.cssProblems, removed: comp.removed, creative });
+    const check = await checkDesign(c, served, v2, { reused: reusing, render: opts.render, cssProblems: comp.cssProblems, removed: comp.removed, creative, excludedPhotos });
     // a logo that does not read on the header behind it goes on a plate (no AI call): compiled and checked once more
     if (!logoPlate && logoNeedsPlate(check)) return compileCheck(c, plateFor(v2));
     return { html: comp.html, check };
@@ -229,7 +235,7 @@ export async function buildVersion(runId: string, n: number, opts: { render?: fa
     if (transport) {
       const ledger = new CostLedger(v2CapUsd(), `v2_${runId.slice(3)}_v${n}u`);
       const t = Date.now();
-      const validate = (c: V2Code) => designProblems(c, v2).blocking;
+      const validate = (c: V2Code) => designProblems(c, v2, { creative, excludedPhotos }).blocking;
       const notes: string[] = [];
       const attempt = async (what: string, call: () => Promise<{ data: V2Code | null } | null>, ok: (c: V2Code) => boolean = () => true) => {
         const upd = await call().catch((e) => { console.warn(`[v2] ${what} for ${runId} v${n} failed: ${(e as Error).message}`); return null; });
@@ -259,7 +265,7 @@ export async function buildVersion(runId: string, n: number, opts: { render?: fa
     // the cap covers the whole design: what the first call already spent counts against it
     const ledger = new CostLedger(Math.max(0, v2CapUsd() - (prior?.design?.costUsd ?? 0)), `v2_${runId.slice(3)}_v${n}${opts.repair ? 'r' : ''}`);
     const t = Date.now();
-    const validate = (c: V2Code) => designProblems(c, v2).blocking;
+    const validate = (c: V2Code) => designProblems(c, v2, { creative, excludedPhotos }).blocking;
     // the design call, with no automatic retry: every repair is decided here (a staff repair starts from the saved design)
     const first = prior?.code ? { data: prior.code, last: prior.code, errors: [] as string[] } : await designPage(v2, { transport, ledger, retries: 0, validate, direction, brand, creative });
     const repairs: string[] = [...(prior?.design?.repairs ?? [])];
@@ -271,7 +277,7 @@ export async function buildVersion(runId: string, n: number, opts: { render?: fa
       // Roger's own: no repair is sent, the fault is reported, and staff can check this version again for free after the fix
       const selfTest = (await compileCheck(knownGoodPage(v2))).check;
       // a cleared photo that does not load through Roger's own image path is Roger's fault too
-      const selfFaults = [...v2Blocking(selfTest).filter((x) => !BUSINESS_RULE.test(x)), ...selfTest.render.widths.filter((w) => Number((w.metrics as { brokenImages?: number }).brokenImages) > 0).map((w) => `at ${w.width}px: a cleared photo did not load through Roger's image path`)];
+      const selfFaults = [...v2Blocking(selfTest).filter((x) => !businessSpecificSelfTestProblem(x)), ...selfTest.render.widths.filter((w) => Number((w.metrics as { brokenImages?: number }).brokenImages) > 0).map((w) => `at ${w.width}px: a cleared photo did not load through Roger's image path`)];
       if (selfFaults.length && result) {
         result.check.pipelineFault = { at: now(), problems: selfFaults };
         result.check.blocking.unshift(`Roger pipeline fault: a known-good page failed the same checks (${selfFaults.join('; ').slice(0, 300)}). No repair was sent; after the fix, staff can check this version again at no cost.`);
