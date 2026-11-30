@@ -27,7 +27,9 @@ export interface V2PhotoClearance {
   url?: string; width?: number; height?: number; fp?: string;
 }
 /** the business's own words or a verified detail the design may paraphrase, with where it came from */
-export interface V2Evidence { id: string; text: string; source: V2Source }
+export interface V2Evidence { id: string; text: string; source: V2Source;
+  /** from a careers or jobs page: describes a role's requirements, never the business's services, clients, capability or results (src/v2/hiring.ts) */
+  hiring?: boolean }
 export interface V2Brief {
   schema: 'roger.v2-brief'; version: 1 | 2;
   businessKey: string; revision: number; builtAt: string;
@@ -82,6 +84,8 @@ export interface V2PageReview {
   contact: { present: boolean; hasDetails: boolean; why: string };
   action: { label: string; clear: boolean; oldWebsite: boolean; why: string };
   composition?: { severe: boolean; why: string; fix: string };
+  /** the hero headline and its directly attached subline, as Roger read them from the page (judged together) */
+  heroLines?: { headline: string; subline: string };
   blocking: string[]; notes: string[];
 }
 /** a claim in the creative brief, with the evidence (brief evidence ids or fact ids) it rests on */

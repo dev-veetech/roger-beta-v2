@@ -14,6 +14,7 @@ import { isListing } from '../studio/concepts/listing-photos.js';
 import { getPictureNotes } from '../studio/revise.js';
 import { studioDocs } from '../store.js';
 import type { V2Brief, V2Evidence, V2Fact, V2PhotoClearance, V2Source } from './types.js';
+import { isHiringEvidence } from './hiring.js';
 
 /** a staff look at a photo itself (V2 only): what it shows that its saved label may have missed */
 export interface V2PhotoReview { businessKey: string; photoId: string; finding: 'person' | 'other' | 'ok'; note: string; reviewer: string; at: string }
@@ -80,7 +81,7 @@ function menuOf(brief: BusinessBrief, inventory?: SiteInventory): V2Fact<string>
 /** the website's own words a design may paraphrase: story, claims, services, offerings, and the lines on its pages */
 function evidenceOf(brief: BusinessBrief, input: FrontendInput | null): V2Evidence[] {
   const out: V2Evidence[] = [];
-  const add = (text: string | undefined | null, source: V2Source) => { const t = (text ?? '').replace(/\s+/g, ' ').trim(); if (t.length >= 3 && !out.some((e) => e.text === t)) out.push({ id: `e${out.length + 1}`, text: t.slice(0, 400), source }); };
+  const add = (text: string | undefined | null, source: V2Source) => { const t = (text ?? '').replace(/\s+/g, ' ').trim(); if (t.length >= 3 && !out.some((e) => e.text === t)) out.push({ id: `e${out.length + 1}`, text: t.slice(0, 400), source, ...(isHiringEvidence({ source }) ? { hiring: true } : {}) }); };
   const web = (refs: SourceRef[] | undefined): V2Source => (refs?.[0] ? v2Source(refs[0]) : { type: 'website', ref: brief.identity.website.value ?? 'website' });
   if (brief.story.status === 'verified' && brief.story.value) add(`${brief.story.value.heading ? `${brief.story.value.heading}: ` : ''}${brief.story.value.text}`, web(brief.story.sources));
   for (const c of brief.claims) if (c.status === 'verified' && c.value) add(c.value, web(c.sources));

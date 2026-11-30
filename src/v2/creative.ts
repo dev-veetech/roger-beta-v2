@@ -14,6 +14,7 @@ import { aiJson } from '../studio/concepts/ai.js';
 import { designBrief } from './design.js';
 import { pageActions } from './page.js';
 import { brandPalette } from './brand-colours.js';
+import { HIRING_RULE, hiringIds } from './hiring.js';
 import type { V2Direction } from './directions.js';
 import type { V2Brief, V2CreativeBrief } from './types.js';
 import type { VisualLook } from './visual-look.js';
@@ -69,6 +70,11 @@ export function creativeProblems(r: Raw, b: V2Brief, pool: V2Direction[], exclud
     if (need && c.text.trim() && !c.evidence.some((e) => ids.has(e))) out.push(`${what} cites no evidence: every statement about the business rests on the brief's evidence or facts.`);
   };
   if (!r.offer.text.trim()) out.push('offer is empty: say specifically what the business offers, from the evidence.');
+  const hiring = hiringIds(b);
+  for (const [what, c] of [['offer', r.offer], ['audience', r.audience], ['proof', r.proof]] as const) {
+    const jobs = c.evidence.filter((e) => hiring.has(e));
+    if (jobs.length) out.push(`${what} cites job-advert evidence (${jobs.join(', ')}): ${HIRING_RULE}. Cite the business's own pages, or put the gap in missing.`);
+  }
   cites('offer', r.offer, true); cites('audience', r.audience, true); cites('proof', r.proof, true);
   const cleared = new Set(b.photos.filter((p) => p.cleared && p.shown).map((p) => p.id));
   const strange = r.assets.photos.filter((p) => !cleared.has(p.id)).map((p) => p.id);
@@ -114,6 +120,7 @@ DESIGN DIRECTIONS that suit this business${o.brandCharacter ? ' and its brand' :
 ${o.pool.map(describe).join('\n')}
 
 What to return:
+Evidence marked hiring_only comes from job adverts: never cite it for offer, audience or proof, and never present a role's requirements as the business's services, clients, client sectors, staff capability or results.
 1. offer: specifically what the business offers (its services, products or specialities as its own words name them), citing evidence. audience: who it serves, citing evidence (when the evidence does not say, the closest it does say, and put the gap in missing). proof: what sets it apart or proves it (years, certifications, named clients, a rating, results) only as the evidence states it, citing it; an unnamed certification claimed only on the business's own website must be attributed ("The business states…") or omitted, never presented as independently verified. When the evidence holds none, return text "" and evidence [] and list the gap in missing.
 2. assets: each cleared photo in the brief with what it shows and its use: "hero" only when it shows this business's own work, place, products or people as a visitor would recognise them; "supporting" for relevant material; "avoid" for anything unrelated (stock-looking art, article thumbnails, screenshots, other subjects). logo: how the first screen should carry it. ai_imagery: whether AI-generated pictures should appear at all. They may only add atmosphere and must never stand in for, or be mistakenly taken as, this business's real premises, people, products or work; for a professional, technology or service firm, or whenever its own photos or a typographic first screen carry the page, answer use=false.
 3. primary_action: the id of the one action a visitor should take (from the verified actions above), a short label for it in words only (no phone number, email address or link: Roger fills those in), and why for this business. Never "website" when any other action exists: sending a visitor back to the old site is not a main action.

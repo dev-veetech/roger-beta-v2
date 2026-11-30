@@ -19,7 +19,8 @@ import { lineContrast } from '../splash/generated-check.js';
 import { factOf, sanitizeDesign } from './compile.js';
 import { labelMismatch, pageActions } from './page.js';
 import type { V2Brief, V2Check, V2Code, V2CreativeBrief, V2PageReview } from './types.js';
-import { reviewDeps, reviewPage, reviewShot } from './page-review.js';
+import { heroLines, reviewDeps, reviewPage, reviewShot } from './page-review.js';
+import { HIRING_RULE, HIRING_SECTION, hiringIds } from './hiring.js';
 import { brandColourUse } from './brand-colours.js';
 
 type Browser = Awaited<ReturnType<typeof launchBrowser>>;
@@ -81,6 +82,7 @@ export function designProblems(code: V2Code, b: V2Brief, o: { reused?: boolean; 
   // bindings to facts the brief does not know are removed by Roger (a missing fact is never a block)
   for (const attr of ['data-fact', 'data-fact-list', 'data-if']) $(`[${attr}]`).each((_, el) => { const id = $(el).attr(attr)!; const f = factOf(b, id); if (!f) notes.push(`${attr}="${id}" names no fact: removed`); });
   // claims: each marked sentence against the evidence it cites
+  const hiring = hiringIds(b);
   $('[data-claim]').each((_, el) => {
     const node = $(el).clone();
     node.find('[data-fact],[data-fact-list],[data-google]').remove();
@@ -92,6 +94,13 @@ export function designProblems(code: V2Code, b: V2Brief, o: { reused?: boolean; 
     const why = !cites.length ? 'cites nothing' : unknown.length === cites.length ? `cites only unknown ids (${unknown.join(', ')})` : gaps.length ? `its evidence does not say ${gaps.join(', ')}` : '';
     claims.push({ text: text.slice(0, 200), cites, supported: !why, ...(why ? { why } : {}) });
     if (why) blocking.push(`Unsupported claim "${text.slice(0, 120)}": ${why}. Use only what the cited evidence says, or remove it.`);
+    // job adverts: only to describe the roles being hired for, in a careers or hiring section
+    const jobs = cites.filter((c) => hiring.has(c));
+    if (jobs.length) {
+      const section = $(el).closest('section, article, aside, footer');
+      const heading = [section.attr('id') ?? '', section.find('h1,h2,h3').first().text(), $(el).closest('[class]').find('.label, h3, h4').first().text()].join(' ');
+      if (!HIRING_SECTION.test(heading)) blocking.push(`Claim "${text.slice(0, 120)}" rests on job-advert evidence (${jobs.join(', ')}): ${HIRING_RULE}. Remove it, or describe the role only in a careers or hiring section.`);
+    }
     if (/\bcertified to (?:global|international|industry) standards\b/i.test(text) && !/\b(?:states|says|describes itself as|according to|per its website)\b/i.test(text)) blocking.push(`Unspecified certification "${text.slice(0, 120)}" is a business's own unverified claim: attribute it to the business's website or omit it. Do not imply independent verification without a named standard and issuer.`);
     const inf = inferenceProblems(text, { business: { name: String(b.identity.name.value ?? ''), category: String(b.identity.category.value ?? ''), summary: source, website: null }, ownLines: [source], services: [], items: [], story: null, facts: {} } as unknown as FrontendInput);
     if (inf.length) blocking.push(...inf);
@@ -372,7 +381,7 @@ export async function checkDesign(code: V2Code, served: string, b: V2Brief, o: {
   let review: V2PageReview | undefined;
   if (render.ran && !blocking.length && shots.length >= 2) {
     const jpegs = await Promise.all(shots.sort((x, y) => Number(x.full) - Number(y.full) || y.width - x.width).map(async (s) => ({ width: s.width, jpeg: await reviewShot(s.png) })));
-    review = (await reviewPage(jpegs, b, o.creative).catch(() => null)) ?? undefined;
+    review = (await reviewPage(jpegs, b, o.creative, heroLines(served)).catch(() => null)) ?? undefined;
     if (review) { blocking.push(...review.blocking); notes.push(...review.notes); }
     else notes.push('the screenshot review did not run');
   }
